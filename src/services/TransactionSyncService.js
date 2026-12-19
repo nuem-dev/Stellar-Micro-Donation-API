@@ -14,6 +14,8 @@ const StellarSdk = require('./stellar/sdk.js');
 // Internal modules
 const Transaction = require('../models/transaction');
 const Wallet = require('../models/wallet');
+const Campaign = require('../models/campaign');
+const Donation = require('../models/donation');
 const { HORIZON_URLS } = require('../constants');
 const log = require('../utils/log');
 
@@ -61,15 +63,19 @@ class TransactionSyncService {
     for (const tx of horizonTxs) {
       const existing = Transaction.getByStellarTxId(tx.id);
       if (!existing) {
+        const memo = this._extractMemo(tx);
         const newTx = Transaction.create({
           stellarTxId: tx.id,
           status: 'confirmed',
           amount: this._extractAmount(tx),
-          memo: tx.memo,
+          memo,
           timestamp: tx.created_at,
         });
         syncedTxs.push(newTx);
       }
+
+      // Attribute incoming SEP-7 payments to the campaign referenced by memo
+      this._matchCampaignByMemo(tx);
     }
 
     const newLastCursor = horizonTxs.length > 0
@@ -207,6 +213,99 @@ class TransactionSyncService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Extract the memo text from a Horizon transaction record.
+   * Horizon returns memo as a string for text/id/hash memos.
+   * @param {Object} tx
+   * @returns {string|null}
+   */
+  _extractMemo(tx) {
+    if (!tx) return null;
+    if (typeof tx.memo === 'string' && tx.memo.length > 0) return tx.memo;
+    if (tx.memo_type === 'text' && tx.memo) return String(tx.memo);
+    return null;
+  }
+
+  /**
+   * Match a synced Horizon transaction to a campaign using its memo.
+   * SEP-7 payment requests embed the campaign id in the memo (e.g. "campaign-<id>"
+   * or the raw campaign id). When a campaign is found, a donation record is
+   * created (or updated if it already exists) so wallet-originated payments
+   * count toward campaign progress.
+   * @param {Object} tx - Horizon transaction record
+   * @returns {Object|null} The matched donation, or null when no campaign matches
+   */
+  _matchCampaignByMemo(tx) {
+    const memo = this._extractMemo(tx);
+    if (!memo) return null;
+
+    const campaignId = this._parseCampaignIdFromMemo(memo);
+    if (campaignId === null) return null;
+
+    let campaign = null;
+    try {
+      campaign = Campaign.getById(campaignId);
+    } catch (err) {
+      campaign = null;
+    }
+    if (!campaign) return null;
+
+    const amount = this._extractAmount(tx);
+    const donorAddress = this._extractSource(tx);
+    const stellarTxId = tx.id;
+
+    try {
+      const existingDonation = Donation.getByStellarTxId
+        ? Donation.getByStellarTxId(stellarTxId)
+        : null;
+
+      if (existingDonation) {
+        return existingDonation;
+      }
+
+      const donation = Donation.create({
+        campaignId: campaign.id,
+        amount,
+        donorAddress,
+        stellarTxId,
+        memo,
+        status: 'confirmed',
+        timestamp: tx.created_at,
+      });
+
+      log.info('TX_SYNC', 'Matched incoming payment to campaign by memo', {
+        campaignId: campaign.id,
+        stellarTxId,
+        amount,
+        donorAddress,
+      });
+
+      return donation;
+    } catch (err) {
+      log.warn('TX_SYNC', 'Failed to attribute transaction to campaign', {
+        campaignId: campaign.id,
+        stellarTxId,
+        error: err.message,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Parse a campaign id out of a memo string.
+   * Accepts "campaign-<id>", "campaign:<id>", or a bare numeric id.
+   * @param {string} memo
+   * @returns {number|null}
+   */
+  _parseCampaignIdFromMemo(memo) {
+    if (!memo) return null;
+    const trimmed = String(memo).trim();
+    const prefixed = trimmed.match(/^campaign[-:_]?(\d+)$/i);
+    if (prefixed) return parseInt(prefixed[1], 10);
+    if (/^\d+$/.test(trimmed)) return parseInt(trimmed, 10);
+    return null;
   }
 
   _extractAmount(tx) {

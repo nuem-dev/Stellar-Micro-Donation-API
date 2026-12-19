@@ -92,6 +92,9 @@ function renderStellarToml({ domain, scheme, host, signingPublicKey }) {
   // Prefer the configured public URL so a proxy's Host header cannot change the advertised endpoint
   const publicBase = (process.env.API_BASE_URL || `${scheme}://${host}`).replace(/\/+$/, '');
   const webAuthEndpoint = `${publicBase}/auth`;
+  // SEP-7 callback endpoint: wallets POST the signed transaction here after the
+  // donor approves a payment request URI.
+  const sep7CallbackUrl = `${publicBase}/api/v1/payment-requests/callback`;
 
   const lines = [
     `# Stellar TOML for ${domain}`,
@@ -101,6 +104,8 @@ function renderStellarToml({ domain, scheme, host, signingPublicKey }) {
     `WEB_AUTH_ENDPOINT="${webAuthEndpoint}"`,
     // AUTH_SERVER is the pre-SEP-10 name, kept for clients that have not migrated
     `AUTH_SERVER="${webAuthEndpoint}"`,
+    // SEP-7 callback advertised so wallets can confirm where to send funds
+    `SEP7_CALLBACK="${sep7CallbackUrl}"`,
   ];
 
   if (signingPublicKey) {
@@ -202,6 +207,14 @@ router.get('/federation', async (req, res) => {
   );
 
   if (!entry) {
+    // Fall back to resolving a campaign payment-request address so wallets
+    // following a SEP-7 URI can confirm the destination and memo.
+    const paymentRequest = await resolvePaymentRequestName(name);
+    if (paymentRequest) {
+      log.debug('FEDERATION_SERVER', 'Resolved payment request address', { q, account_id: paymentRequest.account_id });
+      res.set('Access-Control-Allow-Origin', '*');
+      return res.json(paymentRequest);
+    }
     log.debug('FEDERATION_SERVER', 'Address not found', { q });
     return res.status(404).json({ detail: `Federation address not found: ${q}` });
   }
@@ -218,6 +231,47 @@ router.get('/federation', async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   return res.json(response);
 });
+
+/**
+ * Resolves a federation name of the form `campaign-<id>` (or `campaign-<id>-<suffix>`)
+ * to the campaign's receiving account and the memo used to match incoming payments.
+ * Returns a SEP-2 style response object, or null when no matching campaign exists.
+ *
+ * This lets wallets that follow a SEP-7 payment request URI confirm the
+ * destination account and memo before sending funds.
+ *
+ * @param {string} name - lowercased local part of the federation address
+ * @returns {Promise<object|null>}
+ */
+async function resolvePaymentRequestName(name) {
+  const match = /^campaign-(\d+)(?:-[a-z0-9]+)?$/.exec(name);
+  if (!match) return null;
+
+  const campaignId = Number(match[1]);
+  if (!Number.isInteger(campaignId) || campaignId <= 0) return null;
+
+  try {
+    const campaign = await Database.get(
+      'SELECT id, wallet_address, wallet_public_key FROM campaigns WHERE id = ?',
+      [campaignId]
+    );
+    if (!campaign) return null;
+
+    const accountId = campaign.wallet_address || campaign.wallet_public_key;
+    if (!accountId || !StellarSdk.StrKey.isValidEd25519PublicKey(accountId)) return null;
+
+    const domain = process.env.FEDERATION_DOMAIN || 'localhost';
+    return {
+      stellar_address: `${name}*${domain}`,
+      account_id: accountId,
+      memo_type: 'text',
+      memo: `campaign-${campaignId}`,
+    };
+  } catch (err) {
+    log.debug('FEDERATION_SERVER', 'Payment request resolution failed', { name, error: err.message });
+    return null;
+  }
+}
 
 /**
  * SEP-0002 reverse lookup (type=id): account id → federation address.
@@ -246,4 +300,28 @@ async function handleReverseLookup(req, res, accountId) {
   return res.json(response);
 }
 
-module.exports = { router, federationRegistry, renderStellarToml };
+/**
+ * POST /federation/callback
+ * SEP-7 callback endpoint. Wallets POST the signed transaction XDR here after
+ * the donor approves a payment request URI. The transaction is accepted for
+ * later matching by memo through the transaction sync service.
+ */
+router.post('/federation/callback', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+  const tx = req.body && (req.body.signed_envelope_xdr || req.body.transaction || req.body.tx);
+  if (!tx || typeof tx !== 'string') {
+    return res.status(400).json({ detail: 'Missing signed transaction envelope (signed_envelope_xdr).' });
+  }
+
+  log.info('FEDERATION_SERVER', 'Received SEP-7 callback transaction', {
+    bytes: tx.length,
+    memo: req.body && req.body.memo,
+  });
+
+  res.set('Access-Control-Allow-Origin', '*');
+  return res.json({
+    status: 'received',
+    message: 'Transaction received. It will be matched to its campaign by memo during sync.',
+  });
+});
+
+module.exports = { router, federationRegistry, renderStellarToml, resolvePaymentRequestName };

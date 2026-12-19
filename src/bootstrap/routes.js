@@ -144,6 +144,7 @@ const ADMIN_ROUTES = [
   ['/admin/wallets/bulk-import',        require('../routes/admin/bulkWalletImport')],
   ['/admin/webhooks',                 require('../routes/admin/webhooks')],
   ['/admin/inspect/xdr',              require('../routes/admin/inspect')],
+  ['/admin/privacy',                  require('../routes/admin/privacy')],
 
   // ── Deprecated aliases kept for one release after route consolidation (#1778).
   // Same handlers as the canonical routes; responses carry Deprecation, Sunset

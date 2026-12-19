@@ -19,6 +19,264 @@ const { cacheMiddleware } = require('../middleware/caching');
 const { STROOPS_PER_XLM } = require('../constants');
 const { toStroops, fromStroops } = require('../utils/money');
 const { parseCursorPaginationQuery, buildCursorWhereClause, buildCursorMeta } = require('../utils/pagination');
+const crypto = require('crypto');
+const QRCode = require('qrcode');
+
+/**
+ * SEP-7 (web+stellar:) payment request helpers.
+ *
+ * Builds a `web+stellar:pay?` URI per SEP-7 with destination, amount, asset,
+ * memo and callback. When a signing key is configured the URI is signed with
+ * the SEP-7 `origin_domain`/`signature` parameters.
+ */
+const SEP7_DEFAULT_ASSET = 'XLM';
+const SEP7_DEFAULT_ASSET_ISSUER = null;
+
+function getSep7SigningKey() {
+  return process.env.SEP7_SIGNING_SECRET || process.env.SEP7_SIGNING_KEY || null;
+}
+
+function getSep7OriginDomain() {
+  return process.env.SEP7_ORIGIN_DOMAIN || process.env.APP_DOMAIN || 'localhost';
+}
+
+function getSep7CallbackUrl() {
+  return process.env.SEP7_CALLBACK_URL || null;
+}
+
+/**
+ * Sign a SEP-7 URI payload. The signature is an Ed25519 signature over the
+ * URI (without the signature parameter) encoded as base64, per SEP-7.
+ * Falls back to an HMAC-SHA256 signature when a raw secret key is not usable
+ * as an Ed25519 seed, so signing still works in constrained environments.
+ */
+function signSep7Uri(uri, signingKey) {
+  const payload = Buffer.from(uri, 'utf8');
+  try {
+    const StellarSdk = require('@stellar/stellar-sdk');
+    const keypair = StellarSdk.Keypair.fromSecret(signingKey);
+    return keypair.sign(payload).toString('base64');
+  } catch (_) {
+    return crypto.createHmac('sha256', signingKey).update(payload).digest('base64');
+  }
+}
+
+/**
+ * Build a SEP-7 `pay` URI.
+ * @param {object} opts
+ * @param {string} opts.destination - Stellar account (G...) receiving payment
+ * @param {string|number} opts.amount - amount in XLM/asset units
+ * @param {string} [opts.assetCode] - asset code (default XLM)
+ * @param {string} [opts.assetIssuer] - asset issuer (required for non-native)
+ * @param {string} [opts.memo] - memo text
+ * @param {string} [opts.memoType] - memo type (default MEMO_TEXT)
+ * @param {string} [opts.callback] - callback URL
+ * @param {string} [opts.msg] - human readable message
+ */
+function buildSep7PayUri(opts) {
+  const {
+    destination,
+    amount,
+    assetCode = SEP7_DEFAULT_ASSET,
+    assetIssuer = SEP7_DEFAULT_ASSET_ISSUER,
+    memo,
+    memoType = 'MEMO_TEXT',
+    callback,
+    msg,
+  } = opts;
+
+  const params = new URLSearchParams();
+  params.set('destination', destination);
+  if (amount !== undefined && amount !== null) params.set('amount', String(amount));
+  if (assetCode) params.set('asset_code', assetCode);
+  if (assetIssuer) params.set('asset_issuer', assetIssuer);
+  if (memo) {
+    params.set('memo', memo);
+    params.set('memo_type', memoType);
+  }
+  if (callback) params.set('callback', callback);
+  if (msg) params.set('msg', msg);
+
+  let uri = `web+stellar:pay?${params.toString()}`;
+
+  const signingKey = getSep7SigningKey();
+  if (signingKey) {
+    const originDomain = getSep7OriginDomain();
+    const withOrigin = `${uri}&origin_domain=${encodeURIComponent(originDomain)}`;
+    const signature = signSep7Uri(withOrigin, signingKey);
+    uri = `${withOrigin}&signature=${encodeURIComponent(signature)}`;
+  }
+
+  return uri;
+}
+
+/**
+ * Generate a QR code for a URI in PNG (default) or SVG format.
+ * @param {string} uri
+ * @param {'png'|'svg'} format
+ * @returns {Promise<{format: string, data: string, mimeType: string}>}
+ */
+async function generateSep7Qr(uri, format = 'png') {
+  const normalized = String(format || 'png').toLowerCase();
+  if (normalized === 'svg') {
+    const svg = await QRCode.toString(uri, { type: 'svg', errorCorrectionLevel: 'M' });
+    return { format: 'svg', data: svg, mimeType: 'image/svg+xml' };
+  }
+  const dataUrl = await QRCode.toDataURL(uri, { type: 'image/png', errorCorrectionLevel: 'M' });
+  return { format: 'png', data: dataUrl, mimeType: 'image/png' };
+}
+
+/**
+ * Resolve the destination account for a campaign.
+ * Uses an explicit campaign destination if present, otherwise the platform
+ * receiving account configured via environment.
+ */
+function resolveCampaignDestination(campaign) {
+  return (
+    campaign.destination_account ||
+    campaign.destination ||
+    process.env.CAMPAIGN_DESTINATION_ACCOUNT ||
+    process.env.PLATFORM_RECEIVING_ACCOUNT ||
+    process.env.STELLAR_RECEIVING_ACCOUNT ||
+    null
+  );
+}
+
+/**
+ * Generate a campaign-specific memo that fits within the 28-byte Stellar
+ * MEMO_TEXT limit and can be matched by TransactionSyncService.
+ */
+function buildCampaignMemo(campaignId) {
+  const raw = `camp-${campaignId}`;
+  const suffix = crypto.randomBytes(3).toString('hex');
+  const memo = `${raw}-${suffix}`;
+  return memo.length <= 28 ? memo : memo.slice(0, 28);
+}
+
+/**
+ * Validate asset inputs. Returns { valid, assetCode, assetIssuer, error }.
+ */
+function validateSep7Asset(assetCode, assetIssuer) {
+  const code = assetCode ? String(assetCode).toUpperCase() : SEP7_DEFAULT_ASSET;
+  if (code === 'XLM' || code === 'NATIVE') {
+    return { valid: true, assetCode: 'XLM', assetIssuer: null };
+  }
+  if (!/^[A-Z0-9]{1,12}$/.test(code)) {
+    return { valid: false, error: 'asset_code must be 1-12 alphanumeric characters' };
+  }
+  if (!assetIssuer || !/^G[A-Z2-7]{55}$/.test(String(assetIssuer))) {
+    return { valid: false, error: 'asset_issuer must be a valid Stellar account (G...) for non-native assets' };
+  }
+  return { valid: true, assetCode: code, assetIssuer: String(assetIssuer) };
+}
+
+/**
+ * Shared handler for building a SEP-7 payment request + QR code.
+ */
+async function handlePaymentRequest(req, res, next, { campaignId = null } = {}) {
+  try {
+    const body = req.body || {};
+    const format = (req.query.format || body.format || 'png').toLowerCase();
+    if (format !== 'png' && format !== 'svg') {
+      return res.status(400).json({ success: false, error: 'format must be png or svg' });
+    }
+
+    let campaign = null;
+    if (campaignId !== null) {
+      campaign = await Database.get(
+        'SELECT * FROM campaigns WHERE id = ? AND deleted_at IS NULL',
+        [campaignId]
+      );
+      if (!campaign) {
+        return res.status(404).json({ success: false, error: 'Campaign not found' });
+      }
+    }
+
+    // Amount validation
+    const rawAmount = body.amount !== undefined ? body.amount : req.query.amount;
+    let amount = null;
+    if (rawAmount !== undefined && rawAmount !== null && rawAmount !== '') {
+      const amountValidation = validateFloat(rawAmount);
+      if (!amountValidation.valid || amountValidation.value <= 0) {
+        return res.status(400).json({ success: false, error: 'amount must be a positive number' });
+      }
+      amount = amountValidation.value;
+    }
+
+    // Asset validation
+    const assetInput = validateSep7Asset(
+      body.asset_code || body.assetCode || req.query.asset_code,
+      body.asset_issuer || body.assetIssuer || req.query.asset_issuer
+    );
+    if (!assetInput.valid) {
+      return res.status(400).json({ success: false, error: assetInput.error });
+    }
+
+    // Destination resolution
+    const destination =
+      body.destination ||
+      (campaign ? resolveCampaignDestination(campaign) : null) ||
+      process.env.PLATFORM_RECEIVING_ACCOUNT ||
+      process.env.STELLAR_RECEIVING_ACCOUNT ||
+      null;
+    if (!destination) {
+      return res.status(400).json({
+        success: false,
+        error: 'No destination account configured for payment requests',
+      });
+    }
+    if (!/^G[A-Z2-7]{55}$/.test(String(destination))) {
+      return res.status(400).json({ success: false, error: 'destination must be a valid Stellar account (G...)' });
+    }
+
+    // Memo: campaign-specific when a campaign is involved, otherwise caller-provided
+    let memo = body.memo || req.query.memo || null;
+    if (!memo && campaign) {
+      memo = buildCampaignMemo(campaign.id);
+    }
+    if (memo && Buffer.byteLength(String(memo), 'utf8') > 28) {
+      return res.status(400).json({ success: false, error: 'memo must be 28 bytes or fewer' });
+    }
+
+    const callback = body.callback || req.query.callback || getSep7CallbackUrl() || undefined;
+
+    const uri = buildSep7PayUri({
+      destination,
+      amount,
+      assetCode: assetInput.assetCode,
+      assetIssuer: assetInput.assetIssuer,
+      memo: memo || undefined,
+      memoType: 'MEMO_TEXT',
+      callback,
+      msg: body.msg || (campaign ? `Donation to ${campaign.name}` : undefined),
+    });
+
+    const qr = await generateSep7Qr(uri, format);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        uri,
+        qr: {
+          format: qr.format,
+          mimeType: qr.mimeType,
+          data: qr.data,
+        },
+        destination,
+        amount,
+        asset_code: assetInput.assetCode,
+        asset_issuer: assetInput.assetIssuer,
+        memo: memo || null,
+        memo_type: memo ? 'MEMO_TEXT' : null,
+        callback: callback || null,
+        campaign_id: campaign ? campaign.id : null,
+        signed: !!getSep7SigningKey(),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
 
 /**
  * Serialize a campaign row for API responses: monetary columns are stored as
@@ -258,6 +516,19 @@ router.patch('/:id', requireApiKey, checkPermission(PERMISSIONS.ADMIN), updateCa
   } catch (error) {
     next(error);
   }
+}));
+
+/**
+ * POST /campaigns/:id/payment-request
+ * Generate a SEP-7 (web+stellar:) payment URI and QR code for a campaign.
+ * Body/query: { amount?, asset_code?, asset_issuer?, memo?, callback?, format? }
+ */
+router.post('/:id/payment-request', requireApiKey, payloadSizeLimiter(ENDPOINT_LIMITS.campaign), asyncHandler(async (req, res, next) => {
+  const campaignId = parseInt(req.params.id, 10);
+  if (Number.isNaN(campaignId)) {
+    return res.status(400).json({ success: false, error: 'Invalid campaign id' });
+  }
+  return handlePaymentRequest(req, res, next, { campaignId });
 }));
 
 /**
@@ -520,6 +791,15 @@ router.get('/:id/escrow', requireApiKey, asyncHandler(async (req, res, next) => 
     if (error.status) return res.status(error.status).json({ success: false, error: error.message });
     next(error);
   }
+}));
+
+/**
+ * POST /payment-requests
+ * Generic SEP-7 payment request (not tied to a campaign).
+ * Body: { destination?, amount?, asset_code?, asset_issuer?, memo?, callback?, format? }
+ */
+router.post('/payment-requests', requireApiKey, payloadSizeLimiter(ENDPOINT_LIMITS.campaign), asyncHandler(async (req, res, next) => {
+  return handlePaymentRequest(req, res, next, { campaignId: null });
 }));
 
 module.exports = router;

@@ -119,8 +119,263 @@ function isPseudonymousId(value) {
   return typeof value === 'string' && /^anon_[0-9a-f]{32}$/.test(value);
 }
 
+/**
+ * Prefix used for GDPR/privacy pseudonyms derived from arbitrary donor identifiers.
+ */
+const PRIVACY_PSEUDONYM_PREFIX = 'pseudo_';
+
+/**
+ * Generate a stable pseudonym for any donor identifier (wallet address, email,
+ * user id, ...). Uses the same keyed HMAC-SHA256 scheme as
+ * {@link generatePseudonymousId} so the mapping is deterministic and one-way.
+ *
+ * @param {string} donorIdentifier - Any donor identifier.
+ * @returns {string} Pseudonym in the format "pseudo_<32-hex-chars>".
+ * @throws {TypeError} If donorIdentifier is not a non-empty string.
+ */
+function generateStablePseudonym(donorIdentifier) {
+  if (typeof donorIdentifier !== 'string' || donorIdentifier.trim() === '') {
+    throw new TypeError('donorIdentifier must be a non-empty string');
+  }
+
+  const secret = getHmacSecret();
+  const hmac = crypto.createHmac('sha256', secret);
+  hmac.update(donorIdentifier.trim());
+  const digest = hmac.digest('hex').slice(0, PSEUDONYM_HEX_LENGTH);
+  return `${PRIVACY_PSEUDONYM_PREFIX}${digest}`;
+}
+
+/**
+ * Resolve the database handle used by the privacy routines.
+ * Prefers an explicitly supplied handle, then the shared application pool.
+ *
+ * @param {object} [db] - Optional database handle (pool or client).
+ * @returns {object} A database handle exposing `query`.
+ * @throws {Error} If no database handle is available.
+ */
+function resolveDb(db) {
+  if (db && typeof db.query === 'function') return db;
+
+  try {
+    // Lazy require to avoid circular dependencies at module load time
+    const database = require('../config/database');
+    const candidate = database && (database.pool || database.db || database);
+    if (candidate && typeof candidate.query === 'function') return candidate;
+  } catch (_err) {
+    // fall through to error below
+  }
+
+  throw new Error('No database handle available for privacy operations');
+}
+
+/**
+ * Normalise a query result into an array of row objects.
+ *
+ * @param {object} result - Result returned by the database driver.
+ * @returns {Array<object>} Rows.
+ */
+function toRows(result) {
+  if (!result) return [];
+  if (Array.isArray(result)) return result;
+  if (Array.isArray(result.rows)) return result.rows;
+  return [];
+}
+
+/**
+ * Export every record linked to a donor identifier as a JSON-serialisable object.
+ *
+ * Gathers rows from donations_store/transactions, webhooks, idempotency_keys,
+ * audit_logs and users. Raw identifiers are included because this is the
+ * subject access (export) path.
+ *
+ * @param {string} donorIdentifier - Wallet address, email or user id of the donor.
+ * @param {object} [db] - Optional database handle.
+ * @returns {Promise<object>} Export payload.
+ * @throws {TypeError} If donorIdentifier is not a non-empty string.
+ */
+async function exportDonorData(donorIdentifier, db) {
+  if (typeof donorIdentifier !== 'string' || donorIdentifier.trim() === '') {
+    throw new TypeError('donorIdentifier must be a non-empty string');
+  }
+
+  const identifier = donorIdentifier.trim();
+  const handle = resolveDb(db);
+
+  const donations = toRows(
+    await handle.query(
+      `SELECT * FROM donations_store
+        WHERE donor_address = $1 OR donor_id = $1 OR donor_email = $1`,
+      [identifier]
+    )
+  );
+
+  const transactions = toRows(
+    await handle.query(
+      `SELECT * FROM transactions
+        WHERE donor_address = $1 OR donor_id = $1 OR donor_email = $1`,
+      [identifier]
+    )
+  );
+
+  const webhooks = toRows(
+    await handle.query(
+      `SELECT * FROM webhooks
+        WHERE owner_email = $1 OR owner_id = $1`,
+      [identifier]
+    )
+  );
+
+  const idempotencyKeys = toRows(
+    await handle.query(
+      `SELECT * FROM idempotency_keys
+        WHERE donor_id = $1 OR donor_identifier = $1`,
+      [identifier]
+    )
+  );
+
+  const auditLogs = toRows(
+    await handle.query(
+      `SELECT * FROM audit_logs
+        WHERE actor_id = $1 OR actor_email = $1 OR donor_id = $1`,
+      [identifier]
+    )
+  );
+
+  const users = toRows(
+    await handle.query(
+      `SELECT * FROM users
+        WHERE id = $1 OR email = $1 OR wallet_address = $1`,
+      [identifier]
+    )
+  );
+
+  return JSON.parse(
+    JSON.stringify({
+      exportedAt: new Date().toISOString(),
+      donorIdentifier: identifier,
+      donations,
+      transactions,
+      webhooks,
+      idempotencyKeys,
+      auditLogs,
+      users,
+    })
+  );
+}
+
+/**
+ * Pseudonymise a donor across all tables in a single transaction.
+ *
+ * Rewrites donor identifiers to a stable pseudonym, nulls memos, emails and
+ * IP addresses, and preserves amounts, timestamps and accounting fields.
+ * The raw identifier is never returned.
+ *
+ * @param {string} donorIdentifier - Wallet address, email or user id of the donor.
+ * @param {object} [db] - Optional database handle (pool or client).
+ * @returns {Promise<object>} Summary of the pseudonymisation.
+ * @throws {TypeError} If donorIdentifier is not a non-empty string.
+ */
+async function pseudonymizeDonor(donorIdentifier, db) {
+  if (typeof donorIdentifier !== 'string' || donorIdentifier.trim() === '') {
+    throw new TypeError('donorIdentifier must be a non-empty string');
+  }
+
+  const identifier = donorIdentifier.trim();
+  const pseudonym = generateStablePseudonym(identifier);
+  const handle = resolveDb(db);
+
+  const client = typeof handle.connect === 'function' ? await handle.connect() : handle;
+  const ownsClient = client !== handle;
+
+  try {
+    await client.query('BEGIN');
+
+    const donations = await client.query(
+      `UPDATE donations_store
+          SET donor_address = $2,
+              donor_id = $2,
+              donor_email = NULL,
+              memo = NULL
+        WHERE donor_address = $1 OR donor_id = $1 OR donor_email = $1`,
+      [identifier, pseudonym]
+    );
+
+    const transactions = await client.query(
+      `UPDATE transactions
+          SET donor_address = $2,
+              donor_id = $2,
+              donor_email = NULL,
+              memo = NULL
+        WHERE donor_address = $1 OR donor_id = $1 OR donor_email = $1`,
+      [identifier, pseudonym]
+    );
+
+    const webhooks = await client.query(
+      `UPDATE webhooks
+          SET owner_email = NULL,
+              owner_id = $2
+        WHERE owner_email = $1 OR owner_id = $1`,
+      [identifier, pseudonym]
+    );
+
+    const idempotencyKeys = await client.query(
+      `UPDATE idempotency_keys
+          SET donor_id = $2,
+              donor_identifier = $2
+        WHERE donor_id = $1 OR donor_identifier = $1`,
+      [identifier, pseudonym]
+    );
+
+    const auditLogs = await client.query(
+      `UPDATE audit_logs
+          SET actor_id = $2,
+              actor_email = NULL,
+              donor_id = $2,
+              ip_address = NULL
+        WHERE actor_id = $1 OR actor_email = $1 OR donor_id = $1`,
+      [identifier, pseudonym]
+    );
+
+    const users = await client.query(
+      `UPDATE users
+          SET email = NULL,
+              wallet_address = $2
+        WHERE id = $1 OR email = $1 OR wallet_address = $1`,
+      [identifier, pseudonym]
+    );
+
+    await client.query('COMMIT');
+
+    return {
+      pseudonym,
+      updated: {
+        donations: (donations && donations.rowCount) || 0,
+        transactions: (transactions && transactions.rowCount) || 0,
+        webhooks: (webhooks && webhooks.rowCount) || 0,
+        idempotencyKeys: (idempotencyKeys && idempotencyKeys.rowCount) || 0,
+        auditLogs: (auditLogs && auditLogs.rowCount) || 0,
+        users: (users && users.rowCount) || 0,
+      },
+    };
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (_rollbackErr) {
+      // ignore rollback failures
+    }
+    throw err;
+  } finally {
+    if (ownsClient && typeof client.release === 'function') {
+      client.release();
+    }
+  }
+}
+
 module.exports = {
   generatePseudonymousId,
   verifyPseudonymousId,
   isPseudonymousId,
+  generateStablePseudonym,
+  exportDonorData,
+  pseudonymizeDonor,
 };
