@@ -81,7 +81,7 @@ const express = require('express');
 const request = require('supertest');
 const walletRoutes = require('../../src/routes/wallet');
 
-describe('fix-wallet-transactions-404 Bug Condition Exploration', () => {
+describe('Wallet transactions for unknown wallets — bug condition', () => {
   let testWalletId;
   let testPublicKey;
   let nonExistentPublicKey;
@@ -236,7 +236,7 @@ describe('fix-wallet-transactions-404 Bug Condition Exploration', () => {
   });
 });
 
-describe('fix-wallet-transactions-404 Preservation Property Tests', () => {
+describe('Wallet transactions for unknown wallets — preservation', () => {
   let app;
   let testWalletId;
   let testPublicKey;

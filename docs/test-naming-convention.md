@@ -26,7 +26,8 @@ src/utils/memoEncryption.js             → tests/utils/memo-encryption.test.js
 | Feature-scoped helpers (builders, fixtures) live in `tests/helpers/` | `tests/helpers/dbBootstrap.js` |
 | No test files directly under `tests/` — only setup files (`setup.js`, `globalSetup.js`, `globalTeardown.js`, `jest.setup.js`) | `tests/services/donation-service.test.js` |
 | No `tests/issues/` directory — issue-numbered suites are split by feature and moved next to the module they cover | `tests/services/DonationService.custodial.test.js` |
-| Issue numbers are kept for traceability **only** in `describe` titles or comments, never in file names | `describe('DonationService custodial balances (#918-#921)', …)` |
+| Issue numbers are kept for traceability **only** in `describe` titles or comments, never in file names — neither as a prefix (`1761-…`) nor as a suffix (`…-779`) | `describe('DonationService custodial balances (#918-#921)', …)` |
+| Name the suite after the behaviour, not the task or spec title (`add-`, `implement-`, `fix-`, `support-for-` prefixes are rejected) | `tests/stellar/offers-dex-trading.test.js` |
 
 ### What NOT to do
 
@@ -36,6 +37,9 @@ src/utils/memoEncryption.js             → tests/utils/memo-encryption.test.js
 - ❌ `tests/issues/issues-918-919-920-921.test.js` — issue-number bundle in `tests/issues/`
 - ❌ `tests/misc/issue-793-tiers-public.test.js` — issue-number naming in a catch-all folder
 - ❌ `tests/leaderElection.test.js` — test file directly under `tests/`
+- ❌ `tests/donations/campaign-progress-779.test.js` — trailing issue number
+- ❌ `tests/migration/1761-collision-proof-naming.test.js` — leading issue number
+- ❌ `tests/wallets/fix-wallet-transactions-404.test.js` — task/spec title
 - ✅ `tests/utils/pagination-to-all-list-endpoints.test.js` — module-scoped
 - ✅ `tests/routes/donation.test.js` — mirrors src/routes/donation.js
 - ✅ `tests/services/DonationService.custodial.test.js` — split from an issue bundle, issue refs in `describe`
@@ -43,6 +47,7 @@ src/utils/memoEncryption.js             → tests/utils/memo-encryption.test.js
 - ✅ `tests/routes/fees.test.js` — split from `issue-794-fees.test.js`
 - ✅ `tests/routes/donations.pending.test.js` — split from `issue-795-donations-pending.test.js`
 - ✅ `tests/utils/csvSerializer.formulaInjection.test.js` — split from `issue-1113-csv-formula-injection.test.js`
+- ✅ `tests/security/backup-path-traversal.test.js`, `brute-force-protection.test.js`, `log-field-masking.test.js`, `admin-router-rbac-guard.test.js` — split from `security-1122-1125.test.js`
 
 ### Splitting bundled issue files
 
@@ -109,8 +114,8 @@ since those are touched most often and benefit most from discoverability.
 | `tests/donation-velocity-limits.test.js` | `tests/services/donation-velocity.test.js` | `git mv tests/donation-velocity-limits.test.js tests/services/donation-velocity.test.js` |
 | `tests/issues-796-797-798.test.js` | Split or move to `tests/integration/regression-796-798.test.js` | `git mv tests/issues-796-797-798.test.js tests/integration/regression-796-798.test.js` |
 | `tests/issues-802-803.test.js` | `tests/integration/regression-802-803.test.js` | `git mv tests/issues-802-803.test.js tests/integration/regression-802-803.test.js` |
-| `tests/issue-806.test.js` | `tests/integration/regression-806.test.js` | `git mv tests/issue-806.test.js tests/integration/regression-806.test.js` |
-| `tests/security-issues-1122-1123-1124-1125.test.js` | `tests/security/security-1122-1125.test.js` | `git mv tests/security-issues-1122-1123-1124-1125.test.js tests/security/security-1122-1125.test.js` |
+| `tests/issue-806.test.js` | `tests/donations/donation-daily-donor-limit.test.js` | done (#2216) |
+| `tests/security-issues-1122-1123-1124-1125.test.js` | Split into `tests/security/{backup-path-traversal,brute-force-protection,log-field-masking,admin-router-rbac-guard}.test.js` | done (#2216) |
 | `tests/issues-65-66-67-68.test.js` | `tests/integration/regression-65-68.test.js` | `git mv tests/issues-65-66-67-68.test.js tests/integration/regression-65-68.test.js` |
 
 ### Phase 2 — Remaining issue-slug files at root level (1 sprint)
@@ -129,11 +134,11 @@ git mv tests/issues-1144-1145-1146-1147.test.js tests/integration/regression-114
 
 ### Phase 2b — Empty `tests/issues/` and the `tests/` root (1 sprint)
 
-- [ ] Split every file in `tests/issues/` by feature and move the parts next
+- [x] Split every file in `tests/issues/` by feature and move the parts next
       to the tests for the module they cover (see the target layout table
       above). Keep the issue numbers in the `describe` titles.
-- [ ] Delete `tests/issues/` once it is empty.
-- [ ] Move every `*.test.js` file sitting directly in `tests/` into the
+- [x] Delete `tests/issues/` once it is empty.
+- [x] Move every `*.test.js` file sitting directly in `tests/` into the
       matching feature folder (`tests/admin/`, `tests/donations/`,
       `tests/transactions/`, `tests/security/`, `tests/services/`, …).
 - [ ] Merge `*-extended.test.js` suites into their base suites where they
