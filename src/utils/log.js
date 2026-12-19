@@ -352,7 +352,9 @@ function dispatchLog(levelsKey, scope, message, meta = {}) {
     formattedOutput = formatText(logEntry);
   }
 
-  // Output conditionally to console
+  // Output conditionally to console. This is the logger's own sink, the one
+  // place in src/ (outside CLI scripts) allowed to call console (#2215).
+  /* eslint-disable no-console */
   if (levelsKey === 'ERROR') {
     console.error(formattedOutput);
   } else if (levelsKey === 'WARN') {
@@ -360,6 +362,7 @@ function dispatchLog(levelsKey, scope, message, meta = {}) {
   } else {
     console.log(formattedOutput);
   }
+  /* eslint-enable no-console */
 
   // File logging
   if (logConfig.toFile) {

@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 exports.name = '009_add_deleted_at_to_users';
 
 exports.up = async (db) => {
@@ -14,16 +16,16 @@ exports.up = async (db) => {
       await db.run(
         `ALTER TABLE users ADD COLUMN deleted_at DATETIME DEFAULT NULL`
       );
-      console.log('✓ Added deleted_at column to users table');
+      log.info('MIGRATION', 'Added deleted_at column to users table');
     } else {
-      console.log('✓ deleted_at column already exists on users table');
+      log.info('MIGRATION', 'deleted_at column already exists on users table');
     }
   } catch (error) {
-    console.error('✗ Migration failed:', error.message);
+    log.error('MIGRATION', '009_add_deleted_at_to_users failed', { error: error.message });
     throw error;
   }
 };
 
 exports.down = async (db) => {
-  console.log('⚠ Rollback not supported for this migration (SQLite limitation)');
+  log.warn('MIGRATION', 'Rollback not supported for this migration (SQLite limitation)');
 };

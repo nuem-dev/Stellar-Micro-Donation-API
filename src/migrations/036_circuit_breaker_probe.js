@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 exports.name = '036_circuit_breaker_probe';
 
 exports.up = async (db) => {
@@ -10,7 +12,7 @@ exports.up = async (db) => {
     await db.run(`
       ALTER TABLE circuit_breaker_state ADD COLUMN probeHolder TEXT DEFAULT NULL
     `);
-    console.log('✓ Added probeHolder column to circuit_breaker_state');
+    log.info('MIGRATION', 'Added probeHolder column to circuit_breaker_state');
   } catch (err) {
     if (!err.message.includes('duplicate column')) throw err;
   }

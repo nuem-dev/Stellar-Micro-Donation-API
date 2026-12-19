@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 /**
  * Migration: Add missing columns to recurring_donations table
  * Issues: #686, #687
@@ -25,11 +27,11 @@ exports.up = async (db) => {
 
   for (const col of columns) {
     if (existingCols.has(col.name)) {
-      console.log(`ℹ Column ${col.name} already exists on recurring_donations`);
+      log.info('MIGRATION', `Column ${col.name} already exists on recurring_donations`);
       continue;
     }
     await db.run(`ALTER TABLE recurring_donations ADD COLUMN ${col.name} ${col.type}`);
-    console.log(`✓ Added column ${col.name} to recurring_donations`);
+    log.info('MIGRATION', `Added column ${col.name} to recurring_donations`);
   }
 
   // Ensure deleted_at exists on users table
@@ -37,14 +39,14 @@ exports.up = async (db) => {
   const userCols = new Set(usersInfo.map(r => r.name));
   if (!userCols.has('deleted_at')) {
     await db.run('ALTER TABLE users ADD COLUMN deleted_at DATETIME DEFAULT NULL');
-    console.log('✓ Added column deleted_at to users');
+    log.info('MIGRATION', 'Added column deleted_at to users');
   } else {
-    console.log('ℹ Column deleted_at already exists on users');
+    log.info('MIGRATION', 'Column deleted_at already exists on users');
   }
 };
 
 exports.down = async (db) => {
   // SQLite doesn't support DROP COLUMN easily, so we skip rollback
   // In production, use a separate migration if needed
-  console.log('ℹ Rollback not supported for this migration (SQLite limitation)');
+  log.warn('MIGRATION', 'Rollback not supported for this migration (SQLite limitation)');
 };

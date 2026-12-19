@@ -308,11 +308,15 @@ module.exports = [
     },
   },
 
-  // no-console for src/**
+  // no-console for src/** (#2215). Runtime code and migrations log through
+  // src/utils/log so output is JSON-formatted, correlated and redacted. Only
+  // CLI scripts may write to the console; the logger's own sink and the
+  // startupChecks CLI path carry inline disables.
   {
     files: ['src/**/*.js'],
+    ignores: ['src/scripts/**'],
     rules: {
-      'no-console': 'warn',
+      'no-console': 'error',
     },
   },
 

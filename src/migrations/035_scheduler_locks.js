@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 exports.name = '035_scheduler_locks';
 
 exports.up = async (db) => {
@@ -11,7 +13,7 @@ exports.up = async (db) => {
       expires_at  INTEGER NOT NULL
     )
   `);
-  console.log('✓ Created scheduler_locks table');
+  log.info('MIGRATION', 'Created scheduler_locks table');
 };
 
 exports.down = async (db) => {

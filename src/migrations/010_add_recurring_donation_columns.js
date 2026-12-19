@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 exports.name = '010_add_recurring_donation_columns';
 
 exports.up = async (db) => {
@@ -40,18 +42,18 @@ exports.up = async (db) => {
       await db.run(
         `ALTER TABLE recurring_donations ADD COLUMN ${col} ${columnDef}`
       );
-      console.log(`✓ Added ${col} column to recurring_donations table`);
+      log.info('MIGRATION', `Added ${col} column to recurring_donations table`);
     }
 
     if (missingColumns.length === 0) {
-      console.log('✓ All required columns already exist on recurring_donations table');
+      log.info('MIGRATION', 'All required columns already exist on recurring_donations table');
     }
   } catch (error) {
-    console.error('✗ Migration failed:', error.message);
+    log.error('MIGRATION', '010_add_recurring_donation_columns failed', { error: error.message });
     throw error;
   }
 };
 
 exports.down = async (db) => {
-  console.log('⚠ Rollback not supported for this migration (SQLite limitation)');
+  log.warn('MIGRATION', 'Rollback not supported for this migration (SQLite limitation)');
 };

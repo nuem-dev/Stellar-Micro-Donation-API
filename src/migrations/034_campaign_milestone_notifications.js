@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 exports.name = '034_campaign_milestone_notifications';
 
 exports.up = async (db) => {
@@ -18,5 +20,5 @@ exports.up = async (db) => {
 exports.down = async (db) => {
   // SQLite doesn't support DROP COLUMN in older versions, so we'd need to recreate the table
   // For now, we'll leave the columns in place during rollback
-  console.warn('Rollback: campaign milestone columns will remain (SQLite limitation)');
+  log.warn('MIGRATION', 'Rollback: campaign milestone columns will remain (SQLite limitation)');
 };
