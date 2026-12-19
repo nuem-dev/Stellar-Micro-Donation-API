@@ -8,6 +8,7 @@
  */
 
 const express = require('express');
+const { readEnv } = require('../config/env');
 const router = express.Router();
 const requireApiKey = require('../middleware/apiKey');
 const {
@@ -36,7 +37,7 @@ const serverSigningKey = resolveSep10SigningSecret().secret || null;
 const sep10Service = serverSigningKey
   ? new SEP10Service(stellarService, {
       serverSigningKey,
-      homeDomain: sep10Config.homeDomain || process.env.HOME_DOMAIN || 'localhost',
+      homeDomain: sep10Config.homeDomain || readEnv('HOME_DOMAIN') || 'localhost',
       challengeExpiresIn: (sep10Config.challengeTtlSeconds || 300) * 1000,
     })
   : null;

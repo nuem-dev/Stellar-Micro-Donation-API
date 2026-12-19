@@ -14,7 +14,7 @@ const { maskSensitiveData } = require('./dataMasker');
 // Logging settings come from the typed env schema (src/config/envSchema.js, #1784).
 // log.js previously read a `config.logging` / `config.app` / `config.server` shape that
 // src/config/index.js no longer provides, so requiring this module threw at import time.
-const { env } = require('../config/env');
+const { env, readEnv } = require('../config/env');
 const logConfig = {
   level: env.LOG_LEVEL,
   format: env.LOG_FORMAT,
@@ -68,8 +68,8 @@ try {
 let logStream = null;
 let currentLogDate = null;
 let currentLogSize = 0;
-const MAX_LOG_SIZE = parseInt(process.env.LOG_MAX_SIZE, 10) || 50 * 1024 * 1024; // 50MB
-const MAX_BACKUP_FILES = parseInt(process.env.LOG_MAX_BACKUPS, 10) || 10; // Retain 10 backup files
+const MAX_LOG_SIZE = parseInt(readEnv('LOG_MAX_SIZE'), 10) || 50 * 1024 * 1024; // 50MB
+const MAX_BACKUP_FILES = parseInt(readEnv('LOG_MAX_BACKUPS'), 10) || 10; // Retain 10 backup files
 let logRotations = 0;
 
 function ensureLogDirectory() {

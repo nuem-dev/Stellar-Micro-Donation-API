@@ -28,6 +28,7 @@
 
 const log = require('../utils/log');
 const { redactUrl } = require('../utils/redactUrl');
+const { readEnv } = require('../config/env');
 
 const EXCLUDED_PATHS = ['/health', '/health/live', '/health/ready'];
 
@@ -38,7 +39,7 @@ const EXCLUDED_PATHS = ['/health', '/health/live', '/health/ready'];
  */
 function accessLogMiddleware(options = {}) {
   const excludePaths = [
-    ...(process.env.ACCESS_LOG_INCLUDE_HEALTH === 'true' ? [] : EXCLUDED_PATHS),
+    ...(readEnv('ACCESS_LOG_INCLUDE_HEALTH') === true ? [] : EXCLUDED_PATHS),
     ...(options.excludePaths || []),
   ];
 

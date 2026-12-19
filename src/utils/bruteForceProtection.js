@@ -1,4 +1,5 @@
 'use strict';
+const { readEnv } = require('../config/env');
 
 /**
  * Brute-force protection for auth endpoints (Issue #1123).
@@ -9,9 +10,9 @@
  * cannot distinguish "bad credential" from "locked out" by response time.
  */
 
-const MAX_ATTEMPTS = parseInt(process.env.AUTH_MAX_ATTEMPTS || '5', 10);
-const WINDOW_MS = parseInt(process.env.AUTH_WINDOW_MS || String(15 * 60 * 1000), 10); // 15 min
-const LOCKOUT_MS = parseInt(process.env.AUTH_LOCKOUT_MS || String(15 * 60 * 1000), 10); // 15 min
+const MAX_ATTEMPTS = parseInt(readEnv('AUTH_MAX_ATTEMPTS') || '5', 10);
+const WINDOW_MS = parseInt(readEnv('AUTH_WINDOW_MS') || String(15 * 60 * 1000), 10); // 15 min
+const LOCKOUT_MS = parseInt(readEnv('AUTH_LOCKOUT_MS') || String(15 * 60 * 1000), 10); // 15 min
 
 // { key → { attempts: number, windowStart: number, lockedUntil: number } }
 const store = new Map();

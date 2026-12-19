@@ -15,9 +15,10 @@ const { checkAllPendingConfirmations } = require('../utils/confirmationChecker')
 const log = require('../utils/log');
 const timerRegistry = require('../utils/timerRegistry');
 const leaderElection = require('../utils/leaderElection');
+const { readEnv } = require('../config/env');
 
 // Poll every 5 seconds to match Stellar's ledger close time
-const INTERVAL_MS = parseInt(process.env.CONFIRMATION_CHECK_INTERVAL_MS || '5000', 10);
+const INTERVAL_MS = parseInt(readEnv('CONFIRMATION_CHECK_INTERVAL_MS') || '5000', 10);
 const LOCK_NAME = 'confirmation_threshold_worker';
 
 let _handle = null;

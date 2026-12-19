@@ -149,7 +149,7 @@ router.get('/', requireAdmin(), systemInfoRateLimiter, asyncHandler(async (req, 
       webhooks: webhookInfo,
       featureFlags,
       configuration: {
-        stellarNetwork: process.env.STELLAR_NETWORK || 'testnet',
+        stellarNetwork: readEnv('STELLAR_NETWORK') || 'testnet',
         mockMode: require('../../config/stellarMode').isMockStellarEnabled(),
         rateLimitSettings,
       },

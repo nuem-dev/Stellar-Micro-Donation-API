@@ -312,6 +312,7 @@ npm run config:check      # what CI runs: schema covers src/, generated files ar
 | `CACHE_MAX_SIZE` | integer | `10000` | no | Maximum number of entries in the shared in-memory LRU cache |
 | `FEDERATION_CACHE_CLEANUP_INTERVAL_MS` | integer | `300000` | no | Interval (ms) between federation cache cleanup passes |
 | `FEDERATION_CACHE_MAX_SIZE` | integer | `5000` | no | Maximum number of cached federation records |
+| `FEDERATION_CACHE_MAX_ENTRIES` | integer | `1000` | no | Maximum entries kept in the federation lookup route cache Minimum: 1. |
 | `FEDERATION_CACHE_TTL` | integer | `300` | no | TTL (seconds) for Stellar federation record lookups |
 | `LEADERBOARD_CACHE_TTL_SECONDS` | integer | `60` | no | TTL (seconds) of the leaderboard stats cache Minimum: 1. |
 | `STATS_CACHE_TTL_SECONDS` | integer | `60` | no | TTL (seconds) for the donation stats cache |

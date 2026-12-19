@@ -18,8 +18,9 @@
 const crypto = require('crypto');
 const express = require('express');
 const log = require('../utils/log');
+const { readEnv } = require('../config/env');
 
-const REPORT_URI = process.env.CSP_REPORT_URI || '/csp-report';
+const REPORT_URI = readEnv('CSP_REPORT_URI') || '/csp-report';
 
 /**
  * Generate a cryptographically random base64url nonce.
@@ -76,7 +77,7 @@ function createCspMiddleware(options = {}) {
 
   let reportOnly = options.reportOnly !== undefined
     ? options.reportOnly
-    : process.env.CSP_REPORT_ONLY === 'true';
+    : readEnv('CSP_REPORT_ONLY') === true;
 
   // CSP must always be enforced in production - report-only mode provides no protection
   if (isProduction && reportOnly) {

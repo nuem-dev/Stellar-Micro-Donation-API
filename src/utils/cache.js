@@ -3,9 +3,10 @@
  */
 
 const CACHE = new Map();
+const { readEnv } = require('../config/env');
 
-const DEFAULT_MAX_SIZE = parseInt(process.env.CACHE_MAX_SIZE, 10) || 10000;
-const CLEANUP_INTERVAL_MS = parseInt(process.env.CACHE_CLEANUP_INTERVAL_MS, 10) || 60000;
+const DEFAULT_MAX_SIZE = parseInt(readEnv('CACHE_MAX_SIZE'), 10) || 10000;
+const CLEANUP_INTERVAL_MS = parseInt(readEnv('CACHE_CLEANUP_INTERVAL_MS'), 10) || 60000;
 
 let _cleanupTimer = null;
 

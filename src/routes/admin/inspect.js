@@ -91,6 +91,7 @@ const asyncHandler = require('../../utils/asyncHandler');
 const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../../middleware/payloadSizeLimiter');
 const { deprecated } = require('../../middleware/deprecation');
 const { inspectXdr } = require('../../utils/xdrInspector');
+const { readEnv } = require('../../config/env');
 
 function decodeXdr(xdr, networkPassphrase) {
   return { data: inspectXdr(xdr, { networkPassphrase }), type: 'TransactionEnvelope' };
@@ -226,7 +227,7 @@ router.get('/:id', requireAdmin(), (req, res, next) => {
     }
 
     // Default to TESTNET for decoded if not specified (could be improved by checking config)
-    const network = getNetworkPassphrase(process.env.STELLAR_NETWORK);
+    const network = getNetworkPassphrase(readEnv('STELLAR_NETWORK'));
 
     let decoded;
     try {

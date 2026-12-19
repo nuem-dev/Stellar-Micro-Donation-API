@@ -10,6 +10,7 @@
  */
 
 const StellarSdk = require('./stellar/sdk.js');
+const { readEnv } = require('../config/env');
 
 // Internal modules
 const Transaction = require('../models/transaction');
@@ -106,7 +107,7 @@ class TransactionSyncService {
    */
   async _fetchHorizonTransactions(publicKey, maxTransactions = 500, cursor = undefined, maxPages) {
     // Read SYNC_MAX_PAGES from env (default 100, max 1000)
-    const envMaxPages = parseInt(process.env.SYNC_MAX_PAGES, 10);
+    const envMaxPages = parseInt(readEnv('SYNC_MAX_PAGES'), 10);
     const resolvedMaxPages = Math.min(
       Number.isFinite(envMaxPages) && envMaxPages > 0 ? envMaxPages : 100,
       1000

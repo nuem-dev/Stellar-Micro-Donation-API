@@ -15,9 +15,10 @@
 const crypto = require('crypto');
 const { getDefaultStore } = require('../utils/nonceStore');
 const log = require('../utils/log');
+const { readEnv } = require('../config/env');
 
 const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const DEFAULT_WINDOW_SECONDS = parseInt(process.env.REQUEST_SIGNING_WINDOW_SECONDS || '300', 10);
+const DEFAULT_WINDOW_SECONDS = parseInt(readEnv('REQUEST_SIGNING_WINDOW_SECONDS') || '300', 10);
 
 /**
  * Compute HMAC-SHA256 over the canonical string.
@@ -45,7 +46,7 @@ function safeEqual(a, b) {
  * Prefers the per-API-key secret; falls back to the global env var.
  */
 function getSecret(req) {
-  return (req.apiKey && req.apiKey.keySecret) || process.env.REQUEST_SIGNING_SECRET || null;
+  return (req.apiKey && req.apiKey.keySecret) || readEnv('REQUEST_SIGNING_SECRET') || null;
 }
 
 /**
@@ -58,7 +59,7 @@ function createRequestSigningMiddleware(options = {}) {
   const enabled =
     options.enabled !== undefined
       ? options.enabled
-      : process.env.REQUIRE_REQUEST_SIGNING === 'true';
+      : readEnv('REQUIRE_REQUEST_SIGNING') === true;
 
   const windowSeconds = options.windowSeconds || DEFAULT_WINDOW_SECONDS;
 

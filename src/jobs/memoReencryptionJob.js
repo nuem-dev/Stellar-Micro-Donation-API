@@ -28,9 +28,10 @@ const memoKeyManager = require('../utils/memoKeyManager');
 const MemoEncryptionService = require('../services/MemoEncryptionService');
 const log = require('../utils/log');
 const timerRegistry = require('../utils/timerRegistry');
+const { readEnv } = require('../config/env');
 
-const DEFAULT_BATCH_SIZE = parseInt(process.env.MEMO_REENCRYPT_BATCH_SIZE, 10) || 50;
-const DEFAULT_INTERVAL_MS = parseInt(process.env.MEMO_REENCRYPT_INTERVAL_MS, 10) || 30_000; // 30 seconds
+const DEFAULT_BATCH_SIZE = parseInt(readEnv('MEMO_REENCRYPT_BATCH_SIZE'), 10) || 50;
+const DEFAULT_INTERVAL_MS = parseInt(readEnv('MEMO_REENCRYPT_INTERVAL_MS'), 10) || 30_000; // 30 seconds
 
 class MemoReencryptionJob {
   /**
@@ -63,9 +64,9 @@ class MemoReencryptionJob {
    * @private
    */
   _loadSecretsFromEnv() {
-    if (!process.env.RECIPIENT_SECRETS) return {};
+    if (!readEnv('RECIPIENT_SECRETS')) return {};
     try {
-      return JSON.parse(process.env.RECIPIENT_SECRETS);
+      return JSON.parse(readEnv('RECIPIENT_SECRETS'));
     } catch {
       log.warn('MEMO_REENCRYPT_JOB', 'Failed to parse RECIPIENT_SECRETS env var; no secrets loaded');
       return {};

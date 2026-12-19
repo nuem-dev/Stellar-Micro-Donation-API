@@ -159,14 +159,14 @@ class AbuseDetectionService {
     this.writeSeq = 0;
 
     this.config = {
-      suspiciousThreshold: parseInt(process.env.ABUSE_SUSPICIOUS_THRESHOLD) || 10,
-      windowMs: parseInt(process.env.ABUSE_WINDOW_MS) || 3600000, // 1h
-      blockDurationMs: parseInt(process.env.ABUSE_BLOCK_DURATION_MS) || 86400000, // 24h
+      suspiciousThreshold: parseInt(readEnv('ABUSE_SUSPICIOUS_THRESHOLD')) || 10,
+      windowMs: parseInt(readEnv('ABUSE_WINDOW_MS')) || 3600000, // 1h
+      blockDurationMs: parseInt(readEnv('ABUSE_BLOCK_DURATION_MS')) || 86400000, // 24h
       cleanupInterval: 300000, // 5min
-      patternThreshold: parseInt(process.env.ABUSE_PATTERN_THRESHOLD) || 5,
-      velocityThreshold: parseInt(process.env.ABUSE_VELOCITY_THRESHOLD) || 30,
-      velocityWindowMs: parseInt(process.env.ABUSE_VELOCITY_WINDOW_MS) || 60000, // 1min
-      anomalyThreshold: parseFloat(process.env.ABUSE_ANOMALY_THRESHOLD) || 0.8
+      patternThreshold: parseInt(readEnv('ABUSE_PATTERN_THRESHOLD')) || 5,
+      velocityThreshold: parseInt(readEnv('ABUSE_VELOCITY_THRESHOLD')) || 30,
+      velocityWindowMs: parseInt(readEnv('ABUSE_VELOCITY_WINDOW_MS')) || 60000, // 1min
+      anomalyThreshold: parseFloat(readEnv('ABUSE_ANOMALY_THRESHOLD')) || 0.8
     };
 
     // Pluggable detectors — one service, many strategies.

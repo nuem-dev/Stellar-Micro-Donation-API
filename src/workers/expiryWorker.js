@@ -10,8 +10,9 @@ const { expireOverdue } = require('../services/PledgeFulfillmentService');
 const log = require('../utils/log');
 const timerRegistry = require('../utils/timerRegistry');
 const leaderElection = require('../utils/leaderElection');
+const { readEnv } = require('../config/env');
 
-const INTERVAL_MS = parseInt(process.env.PLEDGE_EXPIRY_INTERVAL_MS || '60000', 10);
+const INTERVAL_MS = parseInt(readEnv('PLEDGE_EXPIRY_INTERVAL_MS') || '60000', 10);
 const LOCK_NAME = 'expiry_worker';
 
 let _handle = null;

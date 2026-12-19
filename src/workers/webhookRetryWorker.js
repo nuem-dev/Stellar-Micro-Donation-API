@@ -12,8 +12,9 @@ const WebhookService = require('../services/WebhookService');
 const log = require('../utils/log');
 const timerRegistry = require('../utils/timerRegistry');
 const leaderElection = require('../utils/leaderElection');
+const { readEnv } = require('../config/env');
 
-const INTERVAL_MS = parseInt(process.env.WEBHOOK_RETRY_INTERVAL_MS || '30000', 10);
+const INTERVAL_MS = parseInt(readEnv('WEBHOOK_RETRY_INTERVAL_MS') || '30000', 10);
 const LOCK_NAME = 'webhook_retry_worker';
 
 let _handle = null;

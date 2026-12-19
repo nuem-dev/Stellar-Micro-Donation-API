@@ -1,4 +1,5 @@
 const { bestEffort } = require('../utils/bestEffort');
+const { readEnv } = require('../config/env');
 /**
  * Disputes Routes
  *
@@ -22,7 +23,7 @@ const AuditLogService = require('../services/AuditLogService');
 const WebhookService = require('../services/WebhookService');
 const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../middleware/payloadSizeLimiter');
 
-const DISPUTE_WINDOW_DAYS = parseInt(process.env.DISPUTE_WINDOW_DAYS || '30', 10);
+const DISPUTE_WINDOW_DAYS = parseInt(readEnv('DISPUTE_WINDOW_DAYS') || '30', 10);
 
 /**
  * POST /donations/:id/dispute

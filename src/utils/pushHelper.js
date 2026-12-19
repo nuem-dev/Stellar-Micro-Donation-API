@@ -1,4 +1,5 @@
 'use strict';
+const { readEnv } = require('../config/env');
 
 /**
  * pushHelper — builds Link headers and, when the connection supports it,
@@ -8,7 +9,7 @@
  * Toggle:  env  ENABLE_SERVER_PUSH=true  (default off)
  */
 
-const PUSH_ENABLED = process.env.ENABLE_SERVER_PUSH === 'true';
+const PUSH_ENABLED = readEnv('ENABLE_SERVER_PUSH') === true;
 
 /**
  * Returns true when push/link logic should run for this request.

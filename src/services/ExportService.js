@@ -6,6 +6,7 @@ const { ValidationError, NotFoundError, ERROR_CODES } = require('../utils/errors
 const { escapeField: csvEscape } = require('../utils/csvSerializer');
 const SignedUrlService = require('./SignedUrlService');
 const { getExportDir } = require('../config/paths');
+const { readEnv } = require('../config/env');
 
 const EXPORT_TYPES = ['donations', 'wallets', 'audit_logs'];
 const EXPORT_FORMATS = ['csv', 'json'];
@@ -60,7 +61,7 @@ class ExportService {
    */
   static buildSignedUrl(exportId, principalId) {
     const signed = SignedUrlService.sign({ resource: 'export', resourceId: exportId, principalId });
-    const baseUrl = process.env.API_BASE_URL || `http://localhost:${process.env.PORT || '3000'}`;
+    const baseUrl = readEnv('API_BASE_URL') || `http://localhost:${readEnv('PORT') || '3000'}`;
     return `${baseUrl}/exports/${exportId}/download?${SignedUrlService.toQueryString(signed)}`;
   }
 

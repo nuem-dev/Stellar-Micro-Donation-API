@@ -24,6 +24,7 @@
 'use strict';
 
 const api = require('@opentelemetry/api');
+const { readEnv } = require('../config/env');
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -53,7 +54,7 @@ const TRACESTATE_HEADER = 'tracestate';
  */
 function _loadSdk(options = {}) {
   // Only initialise when an explicit endpoint is provided.
-  const endpoint = options.endpoint || process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+  const endpoint = options.endpoint || readEnv('OTEL_EXPORTER_OTLP_ENDPOINT');
   if (!endpoint) {
     // No collector configured — silently skip SDK initialisation.
     return null;
@@ -74,11 +75,11 @@ function _loadSdk(options = {}) {
 
     const serviceName =
       options.serviceName ||
-      process.env.OTEL_SERVICE_NAME ||
+      readEnv('OTEL_SERVICE_NAME') ||
       'stellar-donation-api';
 
     const exporterHeaders = _parseExporterHeaders(
-      options.exporterHeaders || process.env.OTEL_EXPORTER_OTLP_HEADERS
+      options.exporterHeaders || readEnv('OTEL_EXPORTER_OTLP_HEADERS')
     );
 
     const exporter = new OTLPTraceExporter({
@@ -153,14 +154,14 @@ function initTracing(options = {}) {
   _enabled =
     options.enabled !== undefined
       ? Boolean(options.enabled)
-      : process.env.OTEL_ENABLED !== 'false';
+      : readEnv('OTEL_ENABLED') !== false;
 
   _initialised = true;
 
   if (!_enabled) return false;
 
   // Require an explicit OTLP endpoint — never fall back to localhost.
-  const hasEndpoint = Boolean(options.endpoint || process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
+  const hasEndpoint = Boolean(options.endpoint || readEnv('OTEL_EXPORTER_OTLP_ENDPOINT'));
   if (!hasEndpoint) {
     // No collector configured — tracing is silently disabled.
     _enabled = false;

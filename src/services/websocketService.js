@@ -50,8 +50,8 @@ const BALANCE_SUBPROTOCOL = 'balances.v1';
 // "false" to reject query-string keys.
 const queryApiKeyAllowed = () => readEnv('WS_ALLOW_QUERY_API_KEY') !== false;
 
-const MAX_WALLETS = parseInt(process.env.WS_MAX_WALLETS || '50', 10);
-const HEARTBEAT_MS = parseInt(process.env.WS_HEARTBEAT_MS || '30000', 10);
+const MAX_WALLETS = parseInt(readEnv('WS_MAX_WALLETS') || '50', 10);
+const HEARTBEAT_MS = parseInt(readEnv('WS_HEARTBEAT_MS') || '30000', 10);
 // Abuse limits (#1981, #1983)
 const MAX_PAYLOAD_BYTES = env.WS_MAX_PAYLOAD_BYTES;
 const MAX_CONNECTIONS = env.WS_MAX_CONNECTIONS;

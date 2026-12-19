@@ -1,5 +1,6 @@
 const Transaction = require('../models/transaction');
 const Cache = require('../utils/cache');
+const { readEnv } = require('../config/env');
 const {
   leaderboardComputeDuration,
   recordLeaderboardCacheHit,
@@ -18,7 +19,7 @@ function toStroops(xlmAmount) {
  * Configurable via LEADERBOARD_CACHE_TTL_SECONDS environment variable.
  */
 function getLeaderboardCacheTtlMs() {
-  const seconds = parseInt(process.env.LEADERBOARD_CACHE_TTL_SECONDS, 10);
+  const seconds = parseInt(readEnv('LEADERBOARD_CACHE_TTL_SECONDS'), 10);
   if (Number.isFinite(seconds) && seconds > 0) {
     return seconds * 1000;
   }

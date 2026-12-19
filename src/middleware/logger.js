@@ -1,6 +1,7 @@
 // Built-in modules
 const fs = require('fs');
 const path = require('path');
+const { readEnv } = require('../config/env');
 
 // Internal modules
 const log = require('../utils/log');
@@ -97,7 +98,7 @@ class Logger {
       timestamp
     });
 
-    if (process.env.LOG_VERBOSE === 'true') {
+    if (readEnv('LOG_VERBOSE') === true) {
       log.info('REQUEST_LOGGER', 'Request payload', {
         requestId,
         route: endpoint,

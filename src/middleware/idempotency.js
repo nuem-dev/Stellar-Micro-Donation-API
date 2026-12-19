@@ -13,6 +13,7 @@
 const IdempotencyService = require('../services/IdempotencyService');
 const { ValidationError } = require('../utils/errors');
 const log = require('../utils/log');
+const { readEnv } = require('../config/env');
 
 // Marks a stored response that also carries the original status and headers (#1871).
 // Records written before this envelope existed hold a bare body and replay as 200.
@@ -254,7 +255,7 @@ async function optionalIdempotency(req, res, next) {
  * The key must be a non-empty string of 1–128 characters.
  */
 async function conditionalIdempotency(req, res, next) {
-  const required = process.env.REQUIRE_IDEMPOTENCY_KEY === 'true';
+  const required = readEnv('REQUIRE_IDEMPOTENCY_KEY') === true;
   const idempotencyKey = req.headers['idempotency-key']
     || req.headers['x-idempotency-key']
     || req.idempotency?.key;

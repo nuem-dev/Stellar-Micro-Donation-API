@@ -14,6 +14,7 @@ const Database = require('../utils/database');
 const log = require('../utils/log');
 const WebhookService = require('./WebhookService');
 const { toStroops, fromStroops } = require('../utils/money');
+const { readEnv } = require('../config/env');
 
 /**
  * Lazily resolve the Stellar service so this module can be required in test
@@ -81,7 +82,7 @@ async function pledge(campaignId, donorId, amount, options = {}) {
   let escrowPublicKey = escrowOverride;
   if (!escrowPublicKey) {
     const StellarSdk = require('./stellar/sdk.js');
-    const serviceSecret = process.env.SERVICE_SECRET_KEY;
+    const serviceSecret = readEnv('SERVICE_SECRET_KEY');
     if (serviceSecret) {
       escrowPublicKey = StellarSdk.Keypair.fromSecret(serviceSecret).publicKey();
     }
@@ -238,7 +239,7 @@ async function settle(campaignId, options = {}) {
   const stellarService = svcOverride || getDefaultStellarService();
 
   // Resolve the escrow signing key.
-  const escrowSecret = escrowSecretOverride || process.env.SERVICE_SECRET_KEY || null;
+  const escrowSecret = escrowSecretOverride || readEnv('SERVICE_SECRET_KEY') || null;
   let escrowPublicKey = null;
   if (escrowSecret) {
     const StellarSdk = require('./stellar/sdk.js');
@@ -445,7 +446,7 @@ async function checkAndReleaseMilestones(campaignId, currentAmount, options = {}
   }
 
   const stellarService = svcOverride || getDefaultStellarService();
-  const escrowSecret = escrowSecretOverride || process.env.SERVICE_SECRET_KEY || null;
+  const escrowSecret = escrowSecretOverride || readEnv('SERVICE_SECRET_KEY') || null;
 
   if (!escrowSecret) {
     log.warn('CROWDFUNDING_SERVICE', 'No escrow secret configured; cannot release milestone funds', {

@@ -18,6 +18,7 @@ const { computeFingerprint, TrackingStore } = require('../utils/replayDetector')
 const config = require('../config/replayDetection');
 const log = require('../utils/log');
 const timerRegistry = require('../utils/timerRegistry');
+const { readEnv } = require('../config/env');
 
 // Singleton tracking store instance
 const trackingStore = new TrackingStore();
@@ -26,7 +27,7 @@ const trackingStore = new TrackingStore();
 const EXEMPT_PATHS = new Set(['/health', '/health/live', '/health/ready']);
 
 /** Hard timeout (ms) for the replay check — fail open if exceeded */
-const TIMEOUT_MS = parseInt(process.env.REPLAY_DETECTION_TIMEOUT_MS, 10) || 200;
+const TIMEOUT_MS = parseInt(readEnv('REPLAY_DETECTION_TIMEOUT_MS'), 10) || 200;
 
 /**
  * Replay detection middleware function

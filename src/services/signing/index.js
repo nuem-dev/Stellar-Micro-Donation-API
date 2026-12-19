@@ -2,6 +2,7 @@
 
 const SoftwareSigningProvider = require('./SoftwareSigningProvider');
 const log = require('../../utils/log');
+const { readEnv } = require('../../config/env');
 
 /**
  * Return the configured signing provider.
@@ -13,7 +14,7 @@ const log = require('../../utils/log');
  * the key-custody guarantee. Any fallback must be an explicit opt-in.
  */
 function getSigningProvider() {
-  const providerType = (process.env.SIGNING_PROVIDER || 'software').toLowerCase();
+  const providerType = (readEnv('SIGNING_PROVIDER') || 'software').toLowerCase();
 
   if (providerType === 'software') {
     log.info('SIGNING', 'Using software signing provider');

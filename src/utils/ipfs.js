@@ -17,8 +17,9 @@ const https = require('https');
 const crypto = require('crypto');
 const log = require('./log');
 const { assertSafeOutboundUrl } = require('./ssrf');
+const { readEnv } = require('../config/env');
 
-const GATEWAY_URL = process.env.IPFS_GATEWAY_URL || 'https://gateway.pinata.cloud/ipfs';
+const GATEWAY_URL = readEnv('IPFS_GATEWAY_URL') || 'https://gateway.pinata.cloud/ipfs';
 const PINATA_ENDPOINT = 'api.pinata.cloud';
 
 /** In-memory fallback store: cid -> certificate JSON */
@@ -56,8 +57,8 @@ function generateCertificate(donation) {
  * @returns {Promise<string>} IPFS CID
  */
 async function pinToIPFS(json) {
-  const apiKey = process.env.PINATA_API_KEY;
-  const secretKey = process.env.PINATA_SECRET_KEY;
+  const apiKey = readEnv('PINATA_API_KEY');
+  const secretKey = readEnv('PINATA_SECRET_KEY');
 
   if (!apiKey || !secretKey) {
     throw new Error('Pinata credentials not configured');

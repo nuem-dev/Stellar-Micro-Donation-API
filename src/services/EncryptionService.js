@@ -28,6 +28,7 @@
 const crypto = require('crypto');
 const log = require('../utils/log');
 const cryptoCore = require('../utils/crypto');
+const { readEnv } = require('../config/env');
 
 /** RSA key size in bits */
 const RSA_KEY_BITS = 2048;
@@ -55,10 +56,10 @@ class EncryptionService {
     if (this._keyPair) return this._keyPair;
 
     // Allow injecting pre-generated keys via environment (e.g. for key rotation)
-    if (process.env.ENCRYPTION_PRIVATE_KEY && process.env.ENCRYPTION_PUBLIC_KEY) {
+    if (readEnv('ENCRYPTION_PRIVATE_KEY') && readEnv('ENCRYPTION_PUBLIC_KEY')) {
       this._keyPair = {
-        privateKey: process.env.ENCRYPTION_PRIVATE_KEY.replace(/\\n/g, '\n'),
-        publicKey: process.env.ENCRYPTION_PUBLIC_KEY.replace(/\\n/g, '\n'),
+        privateKey: readEnv('ENCRYPTION_PRIVATE_KEY').replace(/\\n/g, '\n'),
+        publicKey: readEnv('ENCRYPTION_PUBLIC_KEY').replace(/\\n/g, '\n'),
       };
       log.info('ENCRYPTION_SERVICE', 'Loaded RSA key pair from environment');
       return this._keyPair;

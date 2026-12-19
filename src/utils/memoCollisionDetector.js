@@ -17,6 +17,7 @@
  */
 
 const log = require('./log');
+const { readEnv } = require('../config/env');
 
 /**
  * Default configuration
@@ -35,7 +36,7 @@ class MemoCollisionDetector {
   constructor(options = {}) {
     this.windowMs = options.windowMs !== undefined
       ? options.windowMs
-      : parseInt(process.env.MEMO_COLLISION_WINDOW_MS || String(DEFAULTS.windowMs), 10);
+      : parseInt(readEnv('MEMO_COLLISION_WINDOW_MS') || String(DEFAULTS.windowMs), 10);
 
     this.cleanupIntervalMs = options.cleanupIntervalMs !== undefined
       ? options.cleanupIntervalMs

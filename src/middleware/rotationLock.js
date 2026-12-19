@@ -26,6 +26,7 @@
 const Database = require('../utils/database');
 const log = require('../utils/log');
 const Cache = require('../utils/cache');
+const { readEnv } = require('../config/env');
 
 const RETRY_AFTER_SECONDS = 5;
 const DEFAULT_CACHE_TTL_MS = 5000;
@@ -49,12 +50,12 @@ function parseNonNegativeInt(raw, fallback) {
  * @returns {number}
  */
 function getCacheTtlMs() {
-  return parseNonNegativeInt(process.env.ROTATION_LOCK_CACHE_TTL_MS, DEFAULT_CACHE_TTL_MS);
+  return parseNonNegativeInt(readEnv('ROTATION_LOCK_CACHE_TTL_MS'), DEFAULT_CACHE_TTL_MS);
 }
 
 function warnLockUnreadable(keyName, err) {
   const now = Date.now();
-  const interval = parseNonNegativeInt(process.env.ROTATION_LOCK_WARN_INTERVAL_MS, DEFAULT_WARN_INTERVAL_MS);
+  const interval = parseNonNegativeInt(readEnv('ROTATION_LOCK_WARN_INTERVAL_MS'), DEFAULT_WARN_INTERVAL_MS);
   const state = _warnState.get(keyName) || { lastWarnAt: -Infinity, suppressed: 0 };
 
   if (now - state.lastWarnAt < interval) {

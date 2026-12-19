@@ -16,6 +16,7 @@ const { ValidationError, NotFoundError, ERROR_CODES } = require('../utils/errors
 const { paginateCollection } = require('../utils/pagination');
 const log = require('../utils/log');
 const DonationService = require('./DonationService');
+const { readEnv } = require('../config/env');
 
 class WalletService {
   constructor(stellarService = null) {
@@ -64,9 +65,9 @@ class WalletService {
     let funded = false;
     let isSponsored = false;
     if (this.stellarService) {
-      if (sponsored && process.env.SPONSOR_SECRET) {
+      if (sponsored && readEnv('SPONSOR_SECRET')) {
         try {
-          await this.stellarService.createSponsoredAccount(process.env.SPONSOR_SECRET, sanitizedAddress);
+          await this.stellarService.createSponsoredAccount(readEnv('SPONSOR_SECRET'), sanitizedAddress);
           isSponsored = true;
           funded = true;
         } catch (err) {
@@ -310,7 +311,7 @@ class WalletService {
    * @returns {number} TTL in milliseconds (default 30s)
    */
   static getBalanceCacheTtlMs() {
-    const ttlSeconds = parseInt(process.env.WALLET_BALANCE_CACHE_TTL_SECONDS, 10);
+    const ttlSeconds = parseInt(readEnv('WALLET_BALANCE_CACHE_TTL_SECONDS'), 10);
     return (Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? ttlSeconds : 30) * 1000;
   }
 
@@ -427,7 +428,7 @@ class WalletService {
   async revokeSponsoredAccount(id) {
     const wallet = this.getWalletById(id);
 
-    if (!process.env.SPONSOR_SECRET) {
+    if (!readEnv('SPONSOR_SECRET')) {
       throw new ValidationError('SPONSOR_SECRET is not configured', null, ERROR_CODES.INVALID_REQUEST);
     }
     if (!this.stellarService) {
@@ -435,7 +436,7 @@ class WalletService {
     }
 
     const result = await this.stellarService.revokeSponsoredAccount(
-      process.env.SPONSOR_SECRET,
+      readEnv('SPONSOR_SECRET'),
       wallet.address
     );
 
@@ -455,13 +456,13 @@ class WalletService {
    */
   async sponsorAccount(id) {
     const wallet = this.getWalletById(id);
-    if (!process.env.SPONSOR_SECRET) {
+    if (!readEnv('SPONSOR_SECRET')) {
       throw new ValidationError('SPONSOR_SECRET is not configured', null, ERROR_CODES.INVALID_REQUEST);
     }
     if (!this.stellarService) {
       throw new ValidationError('Stellar service not available', null, ERROR_CODES.SERVICE_UNAVAILABLE);
     }
-    const result = await this.stellarService.sponsorAccount(process.env.SPONSOR_SECRET, wallet.address);
+    const result = await this.stellarService.sponsorAccount(readEnv('SPONSOR_SECRET'), wallet.address);
     Wallet.update(id, { sponsored: true, sponsoredAt: new Date().toISOString() });
     return result;
   }
@@ -480,7 +481,7 @@ class WalletService {
    */
   async revokeSponsorship(id, entryType = 'account') {
     const wallet = this.getWalletById(id);
-    if (!process.env.SPONSOR_SECRET) {
+    if (!readEnv('SPONSOR_SECRET')) {
       throw new ValidationError('SPONSOR_SECRET is not configured', null, ERROR_CODES.INVALID_REQUEST);
     }
     if (!this.stellarService) {
@@ -494,7 +495,7 @@ class WalletService {
       balance = parseFloat(balanceData.balance || balanceData.xlm || 0);
     } catch (_) { /* account may not exist on-chain yet */ }
 
-    const MIN_RESERVE = parseFloat(process.env.MIN_RESERVE_XLM || '1');
+    const MIN_RESERVE = parseFloat(readEnv('MIN_RESERVE_XLM') || '1');
     if (balance < MIN_RESERVE) {
       const err = new ValidationError(
         `Account balance (${balance} XLM) is below the minimum reserve (${MIN_RESERVE} XLM) required to cover its own reserve`,
@@ -506,7 +507,7 @@ class WalletService {
     }
 
     const result = await this.stellarService.revokeSponsorship(
-      process.env.SPONSOR_SECRET,
+      readEnv('SPONSOR_SECRET'),
       wallet.address,
       entryType
     );

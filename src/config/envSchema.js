@@ -271,6 +271,7 @@ const ENV_VARS = [
   { group: G9, name: 'CACHE_MAX_SIZE', type: 'integer', default: 10000, example: '1000', description: 'Maximum number of entries in the shared in-memory LRU cache' },
   { group: G9, name: 'FEDERATION_CACHE_CLEANUP_INTERVAL_MS', type: 'integer', default: 300000, description: 'Interval (ms) between federation cache cleanup passes' },
   { group: G9, name: 'FEDERATION_CACHE_MAX_SIZE', type: 'integer', default: 5000, description: 'Maximum number of cached federation records' },
+  { group: G9, name: 'FEDERATION_CACHE_MAX_ENTRIES', type: 'integer', default: 1000, min: 1, description: 'Maximum entries kept in the federation lookup route cache' },
   { group: G9, name: 'FEDERATION_CACHE_TTL', type: 'integer', default: 300, description: 'TTL (seconds) for Stellar federation record lookups' },
   { group: G9, name: 'LEADERBOARD_CACHE_TTL_SECONDS', type: 'integer', default: 60, min: 1, description: 'TTL (seconds) of the leaderboard stats cache' },
   { group: G9, name: 'STATS_CACHE_TTL_SECONDS', type: 'integer', default: 60, description: 'TTL (seconds) for the donation stats cache' },

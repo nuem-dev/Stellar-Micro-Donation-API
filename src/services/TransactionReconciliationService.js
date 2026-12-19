@@ -19,9 +19,10 @@ const { TRANSACTION_STATES } = require('../utils/transactionStateMachine');
 const log = require('../utils/log');
 const WebhookService = require('./WebhookService');
 const timerRegistry = require('../utils/timerRegistry');
+const { readEnv } = require('../config/env');
 
 /** Orphan count threshold that triggers an alert */
-const ORPHAN_ALERT_THRESHOLD = parseInt(process.env.ORPHAN_ALERT_THRESHOLD || '1', 10);
+const ORPHAN_ALERT_THRESHOLD = parseInt(readEnv('ORPHAN_ALERT_THRESHOLD') || '1', 10);
 
 class TransactionReconciliationService {
   /**

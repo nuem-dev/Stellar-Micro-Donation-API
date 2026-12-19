@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const db = require('../utils/database');
 const log = require('../utils/log');
 const metrics = require('../utils/metrics');
+const { readEnv } = require('../config/env');
 
 // Prometheus counters for sequence-number recovery paths (issue #2249).
 // Exposed so integration/chaos tests can assert on them.
@@ -88,7 +89,7 @@ async function initSequenceTables() {
 class SequenceManager {
   constructor(config = {}) {
     this.cfg = { ...DEFAULT_CONFIG, ...config };
-    this.instanceId = process.env.INSTANCE_ID || crypto.randomUUID();
+    this.instanceId = readEnv('INSTANCE_ID') || crypto.randomUUID();
     this.cache = require('../utils/cache').createBounded({ maxSize: 1000, ttlMs: 60000 }); // Bounded local cache of highest committed sequence per account
     this.metrics = {
       reserved: 0,

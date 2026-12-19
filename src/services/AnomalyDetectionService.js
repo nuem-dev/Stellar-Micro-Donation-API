@@ -24,6 +24,7 @@
 
 const log = require('../utils/log');
 const Database = require('../utils/database');
+const { readEnv } = require('../config/env');
 
 const MIN_BASELINE_REQUESTS = 10;
 const SPIKE_MULTIPLIER = 3;
@@ -49,7 +50,7 @@ class AnomalyDetectionService {
     this._anomalies = Cache.createBounded({ maxSize: 1000, ttlMs: HISTORY_WINDOW_MS, metric: 'anomaly_records' });
 
     /** Optional webhook URL for anomaly alerts. */
-    this.webhookUrl = process.env.ANOMALY_WEBHOOK_URL || null;
+    this.webhookUrl = readEnv('ANOMALY_WEBHOOK_URL') || null;
     this._webhookService = null;
 
     // Rehydrate from DB in background so detection is warm after a restart

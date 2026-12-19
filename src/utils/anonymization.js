@@ -14,6 +14,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { readEnv } = require('../config/env');
 
 /**
  * Retrieve the HMAC secret used for pseudonymous ID generation.
@@ -24,7 +25,7 @@ const crypto = require('crypto');
  * @throws {Error} If the secret is missing in a non-test environment.
  */
 function getHmacSecret() {
-  const secret = process.env.ANONYMOUS_DONATION_SECRET;
+  const secret = readEnv('ANONYMOUS_DONATION_SECRET');
   if (secret) return secret;
 
   // Allow tests to run without environment configuration
