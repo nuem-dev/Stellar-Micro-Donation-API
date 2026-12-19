@@ -9,6 +9,8 @@
 # Actual metrics emitted:
 #   http_request_duration_seconds{method, route, status_code}  (Histogram)
 #   stellar_donations_total{status}                            (Counter)
+#   stellar_donation_submission_duration_seconds{status}       (Histogram, #2275)
+#   stellar_donation_confirmation_duration_seconds             (Histogram, #2275)
 #   stellar_recurring_donations_due_total                      (Counter)
 #   stellar_recurring_donations_executed_total{status}         (Counter)
 #   stellar_recurring_donations_execution_duration_seconds     (Histogram)
@@ -553,3 +555,215 @@ groups:
             4. Restore from that backup and re-run the integrity check
 
             Runbook: docs/incident-runbook.md#sqlite-integrity-check-failed
+
+  # ─── Issue #2275: Donation Submission SLOs ──────────────────────────────────
+  #
+  # SLIs (see docs/monitoring-setup.md):
+  #   1. Donation submission success ratio  — target 99.5% (error budget 0.5%)
+  #   2. Time to on-chain confirmation p95  — target <= 30s (error budget 5%)
+  #   3. API availability                   — target 99.9% (error budget 0.1%)
+  #
+  # Burn-rate alerts use the multi-window, multi-burn-rate pattern:
+  #   - fast burn:  14.4x over 5m and 1h  (2% of budget in 1h)  -> page
+  #   - slow burn:  6x    over 30m and 6h (5% of budget in 6h)  -> ticket
+  #
+  # All metrics below are emitted by src/utils/metrics.js.
+
+  - name: stellar_donation_slo_recording
+    interval: 30s
+    rules:
+      # Donation submission success ratio (5m and 1h windows)
+      - record: slo:donation_submission_success_ratio:5m
+        expr: |
+          (
+            (sum(rate(stellar_donations_total{status="confirmed"}[5m])) or vector(0)) +
+            (sum(rate(stellar_donations_total{status="submitted"}[5m])) or vector(0))
+          ) /
+          clamp_min(sum(rate(stellar_donations_total[5m])), 1e-9)
+
+      - record: slo:donation_submission_success_ratio:1h
+        expr: |
+          (
+            (sum(rate(stellar_donations_total{status="confirmed"}[1h])) or vector(0)) +
+            (sum(rate(stellar_donations_total{status="submitted"}[1h])) or vector(0))
+          ) /
+          clamp_min(sum(rate(stellar_donations_total[1h])), 1e-9)
+
+      # Time to on-chain confirmation p95 (5m and 1h windows)
+      - record: slo:donation_confirmation_p95_seconds:5m
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(stellar_donation_confirmation_duration_seconds_bucket[5m])) by (le)
+          )
+
+      - record: slo:donation_confirmation_p95_seconds:1h
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(stellar_donation_confirmation_duration_seconds_bucket[1h])) by (le)
+          )
+
+      # API availability (5m and 1h windows)
+      - record: slo:api_availability_ratio:5m
+        expr: |
+          (
+            (sum(rate(http_request_duration_seconds_count{status_code=~"2.."}[5m])) or vector(0)) +
+            (sum(rate(http_request_duration_seconds_count{status_code=~"3.."}[5m])) or vector(0))
+          ) /
+          clamp_min(sum(rate(http_request_duration_seconds_count[5m])), 1e-9)
+
+      - record: slo:api_availability_ratio:1h
+        expr: |
+          (
+            (sum(rate(http_request_duration_seconds_count{status_code=~"2.."}[1h])) or vector(0)) +
+            (sum(rate(http_request_duration_seconds_count{status_code=~"3.."}[1h])) or vector(0))
+          ) /
+          clamp_min(sum(rate(http_request_duration_seconds_count[1h])), 1e-9)
+
+      # Error budget remaining (0..1) for the dashboards
+      - record: slo:donation_submission_error_budget_remaining:1h
+        expr: |
+          clamp_min(
+            (slo:donation_submission_success_ratio:1h - 0.995) / (1 - 0.995),
+            1
+          )
+
+      - record: slo:api_availability_error_budget_remaining:1h
+        expr: |
+          clamp_min(
+            (slo:api_availability_ratio:1h - 0.999) / (1 - 0.999),
+            1
+          )
+
+  - name: stellar_donation_slo_burn_rate
+    interval: 30s
+    rules:
+      # ─── Donation submission success ratio (SLO 99.5%, budget 0.5%) ─────────
+      # Burn rate = (1 - success_ratio) / (1 - SLO)
+
+      - alert: DonationSubmissionErrorBudgetFastBurn
+        expr: |
+          (
+            (1 - slo:donation_submission_success_ratio:5m) / 0.005 > 14.4
+          )
+          and
+          (
+            (1 - slo:donation_submission_success_ratio:1h) / 0.005 > 14.4
+          )
+        for: 2m
+        labels:
+          severity: critical
+          slo: donation_submission
+          service: stellar-donation-api
+        annotations:
+          summary: "Donation submission SLO fast burn ({{ $value | humanize }}x error budget)"
+          description: |
+            The donation submission success ratio is burning its 0.5% error budget
+            at more than 14.4x over both 5m and 1h windows (2% of budget in 1h).
+
+            Check /metrics for stellar_donations_total by status and review
+            Horizon connectivity and recent deployments.
+
+            Runbook: docs/monitoring-setup.md#donation-submission-slo
+
+      - alert: DonationSubmissionErrorBudgetSlowBurn
+        expr: |
+          (
+            (1 - slo:donation_submission_success_ratio:1h) / 0.005 > 6
+          )
+          and
+          (
+            (1 - slo:donation_submission_success_ratio:1h) / 0.005 > 6
+          )
+        for: 15m
+        labels:
+          severity: warning
+          slo: donation_submission
+          service: stellar-donation-api
+        annotations:
+          summary: "Donation submission SLO slow burn ({{ $value | humanize }}x error budget)"
+          description: |
+            The donation submission success ratio is burning its error budget at
+            more than 6x (5% of budget in 6h). Investigate before the budget is
+            exhausted.
+
+            Runbook: docs/monitoring-setup.md#donation-submission-slo
+
+      # ─── Time to on-chain confirmation p95 (SLO 30s) ────────────────────────
+
+      - alert: DonationConfirmationLatencyFastBurn
+        expr: |
+          (slo:donation_confirmation_p95_seconds:5m > 30)
+          and
+          (slo:donation_confirmation_p95_seconds:1h > 30)
+        for: 2m
+        labels:
+          severity: critical
+          slo: donation_confirmation_latency
+          service: stellar-donation-api
+        annotations:
+          summary: "Donation confirmation p95 above 30s SLO (fast burn)"
+          description: |
+            The p95 time to on-chain confirmation is {{ $value | humanizeDuration }},
+            above the 30s SLO over both 5m and 1h windows.
+
+            Check Horizon pool health and Stellar network status.
+
+            Runbook: docs/monitoring-setup.md#donation-confirmation-latency-slo
+
+      - alert: DonationConfirmationLatencySlowBurn
+        expr: |
+          (slo:donation_confirmation_p95_seconds:1h > 30)
+        for: 15m
+        labels:
+          severity: warning
+          slo: donation_confirmation_latency
+          service: stellar-donation-api
+        annotations:
+          summary: "Donation confirmation p95 above 30s SLO (slow burn)"
+          description: |
+            The p95 time to on-chain confirmation has been above the 30s SLO for
+            over 15 minutes. Investigate Horizon latency and submission queue depth.
+
+            Runbook: docs/monitoring-setup.md#donation-confirmation-latency-slo
+
+      # ─── API availability (SLO 99.9%, budget 0.1%) ──────────────────────────
+
+      - alert: APIAvailabilityErrorBudgetFastBurn
+        expr: |
+          (
+            (1 - slo:api_availability_ratio:5m) / 0.001 > 14.4
+          )
+          and
+          (
+            (1 - slo:api_availability_ratio:1h) / 0.001 > 14.4
+          )
+        for: 2m
+        labels:
+          severity: critical
+          slo: availability
+          service: stellar-donation-api
+        annotations:
+          summary: "API availability SLO fast burn ({{ $value | humanize }}x error budget)"
+          description: |
+            API availability is burning its 0.1% error budget at more than 14.4x
+            over both 5m and 1h windows.
+
+            Runbook: docs/monitoring-setup.md#api-availability-slo
+
+      - alert: APIAvailabilityErrorBudgetSlowBurn
+        expr: |
+          (
+            (1 - slo:api_availability_ratio:1h) / 0.001 > 6
+          )
+        for: 15m
+        labels:
+          severity: warning
+          slo: availability
+          service: stellar-donation-api
+        annotations:
+          summary: "API availability SLO slow burn ({{ $value | humanize }}x error budget)"
+          description: |
+            API availability is burning its 0.1% error budget at more than 6x.
+            Investigate elevated 5xx rates before the budget is exhausted.
+
+            Runbook: docs/monitoring-setup.md#api-availability-slo

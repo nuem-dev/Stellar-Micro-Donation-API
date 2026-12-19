@@ -204,8 +204,56 @@
       ]
     },
     {
+      "id": 10,
+      "title": "SLO Error Budget Remaining",
+      "description": "Error budget remaining for donation submission SLOs (issue #2275), driven by recording rules in monitoring/prometheus-alerts.yml. 100% = full budget, 0% = budget exhausted.",
+      "type": "gauge",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 0.25 },
+              { "color": "green", "value": 0.5 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "orientation": "auto",
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true
+      },
+      "targets": [
+        {
+          "expr": "slo:donation_submission_error_budget_remaining:ratio",
+          "legendFormat": "Submission success",
+          "refId": "A"
+        },
+        {
+          "expr": "slo:donation_confirmation_latency_error_budget_remaining:ratio",
+          "legendFormat": "p95 confirmation time",
+          "refId": "B"
+        },
+        {
+          "expr": "slo:donation_api_availability_error_budget_remaining:ratio",
+          "legendFormat": "API availability",
+          "refId": "C"
+        }
+      ]
+    },
+    {
       "id": 9,
       "title": "Skipped Executions (rate/min)",
+=======
       "description": "Schedules skipped on each tick because they were already in-progress. A rising rate indicates the scheduler cannot keep up with demand.",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },

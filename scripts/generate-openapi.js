@@ -15,6 +15,49 @@ const yaml = require('js-yaml');
 const { spec, publicSpec, sortObjectKeys } = require('../src/config/openapi');
 
 /**
+ * Convert the generated OpenAPI spec into a Postman collection and write it
+ * deterministically to examples/Stellar-Micro-Donation-API.postman_collection.json.
+ *
+ * @param {object} openapiSpec - The deterministically sorted OpenAPI spec object.
+ * @returns {Promise<void>}
+ */
+async function generatePostmanCollection(openapiSpec) {
+  const converter = require('openapi-to-postmanv2');
+  const collectionPath = path.join(
+    __dirname,
+    '../examples/Stellar-Micro-Donation-API.postman_collection.json'
+  );
+
+  const conversionResult = await new Promise((resolve, reject) => {
+    converter.convert(
+      { type: 'json', data: openapiSpec },
+      { schemaFaker: true, requestNameSource: 'Fallback' },
+      (err, result) => {
+        if (err) return reject(err);
+        resolve(result);
+      }
+    );
+  });
+
+  if (!conversionResult || conversionResult.result === false) {
+    const reason = conversionResult && conversionResult.reason
+      ? conversionResult.reason
+      : 'unknown error';
+    throw new Error(`Failed to convert OpenAPI spec to Postman collection: ${reason}`);
+  }
+
+  const collection = conversionResult.output[0].data;
+  // Normalize volatile fields so output is byte-stable across runs.
+  if (collection.info) {
+    delete collection.info._postman_id;
+    delete collection.info.updatedAt;
+  }
+  const stableCollection = sortObjectKeys(collection);
+  fs.writeFileSync(collectionPath, JSON.stringify(stableCollection, null, 2) + '\n');
+  console.log('✓ Generated examples/Stellar-Micro-Donation-API.postman_collection.json');
+}
+
+/**
  * Attempt to locate the source file and line for a YAML parse error.
  *
  * swagger-jsdoc parses each route file's @openapi block individually, but the
@@ -149,3 +192,8 @@ console.log(`✓ Generated docs/openapi.json (${Object.keys(stableSpec.paths || 
 
 fs.writeFileSync(yamlPath, yaml.dump(stableSpec, { lineWidth: 120 }));
 console.log(`✓ Generated docs/openapi.yaml`);
+
+generatePostmanCollection(stableSpec).catch((err) => {
+  console.error(`ERROR: Failed to generate Postman collection: ${err && err.message ? err.message : err}`);
+  process.exit(1);
+});

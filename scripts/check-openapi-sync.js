@@ -9,10 +9,35 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const Ajv = require('ajv');
+const converter = require('openapi-to-postmanv2');
 
 const committedPath = path.join(__dirname, '../docs/openapi.json');
+const postmanCollectionPath = path.join(
+  __dirname,
+  '../examples/Stellar-Micro-Donation-API.postman_collection.json'
+);
 const { spec } = require('../src/config/openapi');
 const generated = JSON.stringify(spec, null, 2) + '\n';
+
+/**
+ * Convert an OpenAPI spec object into a Postman collection JSON string.
+ * Mirrors the conversion logic used by scripts/generate-openapi.js.
+ */
+function convertSpecToPostmanCollection(specObject) {
+  return new Promise((resolve, reject) => {
+    converter.convert(
+      { type: 'json', data: specObject },
+      { collectionName: 'Stellar Micro-Donation API' },
+      (err, result) => {
+        if (err) return reject(err);
+        if (!result || !result.result) {
+          return reject(new Error(result?.reason || 'openapi-to-postmanv2 conversion failed'));
+        }
+        resolve(JSON.stringify(result.output[0].data, null, 2) + '\n');
+      }
+    );
+  });
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Check 1: Verify spec is byte-stable
@@ -132,7 +157,42 @@ try {
   process.exit(1);
 }
 
-console.log('\n✓ All OpenAPI checks passed!');
-console.log(`  - ${Object.keys(specPaths).length} documented paths`);
-console.log(`  - ${definedSchemas.length} shared schemas`);
-console.log(`  - Byte-stable output verified`);
+// ─────────────────────────────────────────────────────────────────────────────
+// Check 6: Verify the Postman collection is generated and up to date
+// ─────────────────────────────────────────────────────────────────────────────
+(async () => {
+  if (!fs.existsSync(postmanCollectionPath)) {
+    console.error(
+      '\nERROR: examples/Stellar-Micro-Donation-API.postman_collection.json does not exist.'
+    );
+    console.error('Run: npm run openapi:generate and commit the result.');
+    process.exit(1);
+  }
+
+  let generatedCollection;
+  try {
+    generatedCollection = await convertSpecToPostmanCollection(spec);
+  } catch (err) {
+    console.error('\nERROR: Failed to generate the Postman collection from the OpenAPI spec.');
+    console.error(err && err.message ? err.message : String(err));
+    process.exit(1);
+  }
+
+  const committedCollection = fs.readFileSync(postmanCollectionPath, 'utf8');
+
+  if (committedCollection.trim() !== generatedCollection.trim()) {
+    console.error(
+      '\nERROR: examples/Stellar-Micro-Donation-API.postman_collection.json is out of date with docs/openapi.json.'
+    );
+    console.error('Run: npm run openapi:generate and commit the result.');
+    process.exit(1);
+  }
+
+  console.log('✓ Postman collection is generated and in sync with the OpenAPI spec.');
+
+  console.log('\n✓ All OpenAPI checks passed!');
+  console.log(`  - ${Object.keys(specPaths).length} documented paths`);
+  console.log(`  - ${definedSchemas.length} shared schemas`);
+  console.log(`  - Byte-stable output verified`);
+  console.log(`  - Postman collection in sync`);
+})();

@@ -1,8 +1,9 @@
 name: Prometheus Rules
 
-# Validates monitoring/prometheus-alerts.yml (issue #1967):
-#   - promtool check rules  : rule syntax
-#   - promtool test rules   : every alert fires and stays quiet as intended
+# Validates monitoring/prometheus-alerts.yml (issues #1967, #2275):
+#   - promtool check rules  : rule syntax (alerts + SLO recording rules)
+#   - promtool test rules   : every alert fires and stays quiet as intended,
+#                             and SLO recording rules produce expected values
 #   - check-prometheus-rules: referenced metrics are emitted by the app, and
 #                             each alert has firing and non-firing tests
 
@@ -11,6 +12,7 @@ on:
     branches: ["main", "master"]
     paths:
       - "monitoring/**"
+      - "docs/monitoring-setup.md"
       - "scripts/check-prometheus-rules.js"
       - "src/utils/metrics.js"
       - "package.json"
@@ -20,6 +22,7 @@ on:
     branches: ["main", "master"]
     paths:
       - "monitoring/**"
+      - "docs/monitoring-setup.md"
       - "scripts/check-prometheus-rules.js"
       - "src/utils/metrics.js"
       - "package.json"
@@ -71,11 +74,11 @@ jobs:
           sudo install -m 0755 "${tmp}/prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool" /usr/local/bin/promtool
           promtool --version
 
-      - name: Check alert rule syntax
+      - name: Check alert and SLO recording rule syntax
         run: promtool check rules monitoring/prometheus-alerts.yml
 
-      - name: Run alert unit tests
+      - name: Run alert and SLO recording rule unit tests
         run: promtool test rules monitoring/tests/prometheus-alerts.test.yml
 
-      - name: Check metric references and alert test coverage
+      - name: Check metric references, SLO rules and alert test coverage
         run: node scripts/check-prometheus-rules.js

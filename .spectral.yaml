@@ -1,0 +1,55 @@
+extends: ["spectral:oas"]
+
+rules:
+  # Every operation must have a unique operationId.
+  operation-operationId: error
+  operation-operationId-unique: error
+
+  # Every operation must document at least one error response (4xx/5xx).
+  operation-error-response:
+    description: Operations must define at least one 4xx or 5xx response.
+    message: "{{property}} must define at least one 4xx or 5xx response."
+    severity: error
+    given: "$.paths.*[get,put,post,delete,options,head,patch,trace]"
+    then:
+      field: responses
+      function: schema
+      functionOptions:
+        schema:
+          type: object
+          minProperties: 1
+          patternProperties:
+            "^[45][0-9X]{2}$": {}
+          anyOf:
+            - required: ["4XX"]
+            - required: ["5XX"]
+            - additionalProperties: true
+            - propertyNames:
+                pattern: "^[45][0-9X]{2}$"
+          not:
+            propertyNames:
+              pattern: "^[123][0-9X]{2}$"
+
+  # Non-public operations must declare security requirements.
+  operation-security-required:
+    description: Operations on non-public paths must define security requirements.
+    message: "{{path}} {{property}} must define security (non-public route)."
+    severity: error
+    given: "$.paths"
+    then:
+      field: ""
+      function: schema
+      functionOptions:
+        schema:
+          type: object
+          patternProperties:
+            "^(?!/?(health|metrics|docs|openapi)(/|$)).*$":
+              type: object
+              patternProperties:
+                "^(get|put|post|delete|options|head|patch|trace)$":
+                  type: object
+                  required: ["security"]
+                  properties:
+                    security:
+                      type: array
+                      minItems: 1

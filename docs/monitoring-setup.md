@@ -417,6 +417,58 @@ For production, use:
 | Job Success | 99% | < 98% |
 | DB Pool | < 80% | > 70% |
 
+## Service Level Objectives (Issue #2275)
+
+The core promise of the donation API is: **a donation request is accepted and confirmed on-chain within N seconds**.
+The SLOs below measure that promise directly instead of relying only on static thresholds.
+
+### SLIs and targets
+
+| SLO | SLI definition | Target (30-day rolling) | Error budget |
+|-----|----------------|-------------------------|--------------|
+| Donation submission success ratio | `donation_submissions_total{result="accepted"}` / all `donation_submissions_total` | 99.5% | 0.5% of submissions (≈ 3h 39m per 30 days) |
+| Time to on-chain confirmation (p95) | p95 of `donation_confirmation_duration_seconds` for confirmed donations | ≤ 30s | 5% of confirmed donations may exceed 30s |
+| API availability | non-5xx responses / all responses on `/api/v1/donations*` | 99.9% | 0.1% of requests (≈ 43m per 30 days) |
+
+The error budget is `1 - target`. When the budget is exhausted, feature work on the donation path should pause until reliability is restored.
+
+### Recording rules
+
+The recording rules live in `monitoring/prometheus-alerts.yml` (group `donation-slo-recording`) and are evaluated every 30s:
+
+- `slo:donation_submission_success:ratio5m` / `:ratio1h` / `:ratio6h` / `:ratio3d` — success ratio over each window
+- `slo:donation_confirmation_p95:seconds5m` / `:seconds1h` / `:seconds6h` / `:seconds3d` — p95 time to on-chain confirmation
+- `slo:api_availability:ratio5m` / `:ratio1h` / `:ratio6h` / `:ratio3d` — availability ratio
+- `slo:donation_submission_error_budget_remaining:ratio30d` — remaining error budget (1 = full, 0 = exhausted)
+- `slo:donation_confirmation_error_budget_remaining:ratio30d`
+- `slo:api_availability_error_budget_remaining:ratio30d`
+
+### Multi-window burn-rate alerts
+
+Each SLO has burn-rate alerts using the standard multi-window, multi-burn-rate policy (Google SRE workbook). Burn rate is `error_ratio / error_budget`; a burn rate of 1 exhausts the budget exactly at the end of the 30-day window.
+
+| Alert | Long window | Short window | Burn rate | Budget consumed | Severity |
+|-------|-------------|--------------|-----------|-----------------|----------|
+| `DonationSubmissionSLOBurnRateCritical` | 1h | 5m | 14.4x | 2% in 1h | critical (page) |
+| `DonationSubmissionSLOBurnRateWarning` | 6h | 30m | 6x | 5% in 6h | warning (ticket) |
+| `DonationConfirmationSLOBurnRateCritical` | 1h | 5m | 14.4x | 2% in 1h | critical (page) |
+| `DonationConfirmationSLOBurnRateWarning` | 6h | 30m | 6x | 5% in 6h | warning (ticket) |
+| `APIAvailabilitySLOBurnRateCritical` | 1h | 5m | 14.4x | 2% in 1h | critical (page) |
+| `APIAvailabilitySLOBurnRateWarning` | 6h | 30m | 6x | 5% in 6h | warning (ticket) |
+
+Both the long and short window must exceed the burn-rate threshold before the alert fires, which keeps alerts fast to detect slow degradation while avoiding noise from short spikes. The 3d windows are used for slow-burn dashboards and for the error-budget panels.
+
+### Reading the Grafana error-budget panel
+
+The `SLO Overview` dashboard (`monitoring/grafana/dashboards/slo-overview.json`) includes an **Error Budget Remaining** panel:
+
+- **100%** — full budget available, no burn.
+- **> 25%** — healthy; normal operation.
+- **≤ 25%** — budget is being consumed faster than planned; review recent changes to the donation path.
+- **0%** — budget exhausted; freeze risky changes and follow the burn-rate alerts.
+
+The panel shows one gauge per SLO plus a 30-day trend line. The trend line is the burn rate: values above 1 mean the budget will be exhausted before the end of the window at the current pace. Cross-check a firing burn-rate alert against the panel — a critical alert should coincide with a steep drop in the remaining budget.
+
 ## Next Steps
 
 1. [ ] Deploy Prometheus and AlertManager
