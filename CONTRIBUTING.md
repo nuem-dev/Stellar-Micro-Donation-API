@@ -304,6 +304,23 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format. Releases are cut
 from `main` after CI is green.
 
+### Commit & PR conventions that drive the changelog
+
+The changelog is generated from commit history, so the conventions in
+[Section 8](#8-branch--commit-conventions) are load-bearing:
+
+- **Conventional Commits are required.** `scripts/generate-changelog.js` maps
+  commit types to changelog sections: `feat` → Added, `fix` → Fixed,
+  `perf`/`refactor` → Changed, `docs` → Documentation, `chore`/`ci`/`build` →
+  Maintenance. Commits that do not follow the format are ignored.
+- **Breaking changes** must carry a `BREAKING CHANGE:` footer (or a `!` after the
+  type, e.g. `feat(api)!:`) so they are listed under **Breaking Changes** in the
+  release notes.
+- **PR titles** should follow the same conventional format; squash merges use the
+  PR title as the commit subject, which is what the generator reads.
+- **Labels** (`feature`, `bug`, `breaking-change`, `documentation`, `dependencies`)
+  are used to triage PRs and to double-check the generated notes before tagging.
+
 ### Cutting a Release
 
 1. **Ensure `main` is green** — all CI checks (including `boot-guard`) must pass.
@@ -330,14 +347,40 @@ from `main` after CI is green.
    git commit -m "chore(release): vX.Y.Z"
    ```
 
-5. **Tag the release**:
+5. **Tag the release** — the tag must be `vX.Y.Z` (with the `v` prefix) and must
+   match the `version` in `package.json`:
    ```bash
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
    git push origin main --tags
    ```
 
-6. **Create a GitHub Release** — go to Releases → Draft a new release, select
-   the tag, and paste the changelog section as the release notes.
+6. **Let the release workflow run** — pushing a `v*` tag triggers
+   `.github/workflows/release.yml`, which:
+   - verifies the tag matches `package.json` and that `CHANGELOG.md` has a
+     section for that version;
+   - creates a **GitHub Release** named `vX.Y.Z` with the matching changelog
+     section as the release notes;
+   - builds and pushes the container image to **GHCR**
+     (`ghcr.io/<owner>/stellar-micro-donation-api`) tagged with the semver tags
+     (`X.Y.Z`, `X.Y`, `X`, and `latest`) plus an immutable `sha-<commit>` tag;
+   - attaches an **SBOM** (SPDX, via `docker/build-push-action` `sbom: true`) and
+     **provenance attestation** (`provenance: true`) to the image, and signs the
+     image digest with **cosign keyless signing** (OIDC).
+
+7. **Verify the release** — confirm the GitHub Release exists, the image is
+   pullable, and the running API reports the same version:
+   ```bash
+   docker pull ghcr.io/<owner>/stellar-micro-donation-api:X.Y.Z
+   curl -s http://localhost:3000/health | jq .version   # expect "X.Y.Z"
+   ```
+
+### Version reported by the API
+
+The API reports its version from `package.json` (exposed as `APP_VERSION` and
+returned by `/health` and the `X-API-Version` response header). Because the
+release workflow refuses to publish when the tag and `package.json` disagree, the
+version reported by a released image always matches its tag — `v2.3.1` reports
+`2.3.1`. Never edit `package.json`'s version outside a release commit.
 
 ### Release Cadence
 

@@ -5,7 +5,13 @@ metadata:
   labels:
     app.kubernetes.io/name: stellar-micro-donation-api
 spec:
-  minAvailable: 1
+  # The documented topology runs a single replica (see deployment.yaml).
+  # With minAvailable: 1 and replicas: 1, the eviction API can never evict the
+  # pod, so `kubectl drain`, cluster autoscaler, and node upgrades stall.
+  # maxUnavailable: 1 allows voluntary evictions to succeed; a short outage
+  # during node drains is expected. Only switch to minAvailable: 1 together
+  # with replicas >= 2.
+  maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: stellar-micro-donation-api
