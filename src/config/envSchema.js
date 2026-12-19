@@ -68,6 +68,8 @@ const ENV_VARS = [
   { group: G0, name: 'SHUTDOWN_TIMEOUT', type: 'integer', deprecated: 'use `SHUTDOWN_TIMEOUT_MS`', description: 'Deprecated alias for `SHUTDOWN_TIMEOUT_MS` (milliseconds). Read only when `SHUTDOWN_TIMEOUT_MS` is unset' },
   { group: G0, name: 'SHUTDOWN_TIMEOUT_MS', type: 'integer', default: 30000, min: 1, deprecatedAliases: ['SHUTDOWN_TIMEOUT'], description: 'Milliseconds to wait for graceful shutdown before force-exit' },
   { group: G0, name: 'STARTUP_REQUIRE_HORIZON', type: 'boolean', default: false, description: 'When `true`, startup fails if the Horizon connectivity check fails instead of only logging a warning' },
+  // #2213: what happens when an optional router (GraphQL, Swagger) fails to mount.
+  { group: G0, name: 'OPTIONAL_ROUTE_MOUNT_POLICY', type: 'enum', default: 'auto', enum: ['auto', 'warn', 'degraded', 'strict'], description: 'Behaviour when an optional router (GraphQL, Swagger UI) fails to mount. `strict` aborts startup; `degraded` starts and reports `/health` as degraded; `warn` starts and only reports the failure. Every mode lists failed mounts in `/health` and counts them in `route_mount_failures_total{name}`. `auto` is `strict` when `NODE_ENV=production` and `warn` otherwise' },
   { group: G0, name: 'TRUSTED_PROXIES', type: 'string', default: 'loopback', description: 'Comma-separated list of trusted proxy IPs/CIDRs. Passed to Express `trust proxy`. Set to the address of your load balancer in production' },
   // HSTS is sent only when NODE_ENV=production (#1956). Preload is opt-in because
   // it asserts the whole registrable domain belongs to HTTPS-only hosts.

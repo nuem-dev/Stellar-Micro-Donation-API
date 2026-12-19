@@ -17,6 +17,24 @@ const stellarConfig = require('../config/stellar');
 const { getStoreStatus } = require('../models/transaction');
 
 /**
+ * Add optional routers that failed to mount at startup to a health result
+ * (#2213). Under OPTIONAL_ROUTE_MOUNT_POLICY=degraded a healthy result is
+ * downgraded to "degraded".
+ *
+ * @param {object} result - HealthCheckService.getFullHealth() result (mutated)
+ * @returns {object} result
+ */
+function applyRouteMountFailures(result) {
+  const failures = state.routeMountFailures || [];
+  if (failures.length === 0) return result;
+  result.routeMountFailures = failures.map((f) => ({ ...f }));
+  if (state.routeMountDegraded && result.status === 'healthy') {
+    result.status = 'degraded';
+  }
+  return result;
+}
+
+/**
  * Build the health handlers for the given services.
  *
  * @param {object} services
@@ -39,11 +57,16 @@ function createHealthHandlers(services = {}) {
         services.recurringDonationScheduler,
         verbose
       );
+      applyRouteMountFailures(result);
 
       // #2118: anonymous callers only get status and per-dependency status.
+      // #2213: failed optional mounts are listed by name only.
       if (!isAdmin) {
-        return res.status(result.status === 'healthy' ? 200 : 503)
-          .json(HealthCheckService.toPublicHealth(result));
+        const publicResult = HealthCheckService.toPublicHealth(result);
+        if (result.routeMountFailures) {
+          publicResult.routeMountFailures = result.routeMountFailures.map((f) => f.name);
+        }
+        return res.status(result.status === 'healthy' ? 200 : 503).json(publicResult);
       }
 
       result.stellarMode = getStellarMode();
@@ -95,7 +118,13 @@ function createHealthHandlers(services = {}) {
         services.stellarService, services.networkStatusService, services.recurringDonationScheduler
       );
       if (readiness.ready) {
-        return res.status(200).json({ status: 'ready', timestamp: readiness.timestamp });
+        const body = { status: 'ready', timestamp: readiness.timestamp };
+        // #2213: still ready, but say which optional routers are missing.
+        if (state.routeMountFailures && state.routeMountFailures.length > 0) {
+          body.degraded = true;
+          body.routeMountFailures = state.routeMountFailures.map((f) => f.name);
+        }
+        return res.status(200).json(body);
       }
       const reason = readiness.status === 'unhealthy'
         ? 'one or more critical dependencies are unavailable'
@@ -110,4 +139,4 @@ function createHealthHandlers(services = {}) {
   return { health, live, ready };
 }
 
-module.exports = { createHealthHandlers };
+module.exports = { createHealthHandlers, applyRouteMountFailures };
