@@ -34,8 +34,16 @@ function verifySignature(payload, signature, secret, timestamp = null, options =
   return true;
 }
 
+// Named exports for ESM consumers (bundlers / Node ESM interop) and the
+// generated SDK client entry point, which re-exports these helpers.
 module.exports = {
   verifySignature,
   DEFAULT_MAX_AGE_MS,
   DEFAULT_MAX_FUTURE_MS,
 };
+
+// Allow `import { verifySignature } from './webhookVerifier.js'` in ESM.
+module.exports.default = module.exports;
+module.exports.verifySignature = verifySignature;
+module.exports.DEFAULT_MAX_AGE_MS = DEFAULT_MAX_AGE_MS;
+module.exports.DEFAULT_MAX_FUTURE_MS = DEFAULT_MAX_FUTURE_MS;

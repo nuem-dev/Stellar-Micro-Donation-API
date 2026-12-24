@@ -6,6 +6,44 @@ This document defines the Service Level Objectives (SLOs) for the Stellar Micro 
 
 **Issue #1225**: Define SLOs and alerting rules for key endpoints and jobs
 
+**Issue #2275**: Define SLOs for donation submission and add burn-rate alerts
+
+## Donation Submission SLOs (Issue #2275)
+
+The core promise of the donation API is: **a donation request is accepted and confirmed on-chain within N seconds**. This is measured directly with the following SLIs, targets, and error budgets.
+
+### SLIs and Targets
+
+| SLI | Definition | Metric / Formula | Target | Error Budget |
+| --- | --- | --- | --- | --- |
+| Submission success ratio | Share of donation submissions that are accepted (not rejected or failed) | `donation_submissions_total{status="accepted"}` / `donation_submissions_total` | 99.5% | 0.5% (≈ 3h 39m per 30-day month) |
+| Time to on-chain confirmation (p95) | 95th percentile of time from submission to on-chain confirmation | `histogram_quantile(0.95, sum by (le) (rate(donation_confirmation_duration_seconds_bucket[5m])))` | ≤ 60s | 5% of submissions may exceed 60s |
+| API availability | Share of non-5xx responses on donation API routes | `(sum(rate(http_requests_total{route=~"/api/v1/donations.*",status_code!~"5.."}[5m])) / sum(rate(http_requests_total{route=~"/api/v1/donations.*"}[5m])))` | 99.5% | 0.5% (≈ 3h 39m per 30-day month) |
+
+### Recording Rules
+
+Recording rules are defined in `monitoring/prometheus-alerts.yml` (group `donation_submission_slo`) and validated by the `prometheus-rules` workflow (`.github/workflows/prometheus-rules.yml`):
+
+- `donation:submission_success_ratio:ratio_rate5m` / `:ratio_rate30m` / `:ratio_rate1h` / `:ratio_rate6h`
+- `donation:confirmation_p95_seconds:rate5m` / `:rate30m` / `:rate1h` / `:rate6h`
+- `donation:api_availability:ratio_rate5m` / `:ratio_rate30m` / `:ratio_rate1h` / `:ratio_rate6h`
+- `donation:submission_error_budget_remaining:ratio` (1 − burn rate relative to the 0.5% budget, clamped to [0, 1])
+
+### Multi-Window Burn-Rate Alerts
+
+Burn-rate alerts compare the error rate against the error budget over paired long/short windows so that fast burns page immediately while slow degradation is still caught:
+
+| Alert | Burn rate | Long window | Short window | Severity |
+| --- | --- | --- | --- | --- |
+| `DonationSubmissionFastBurn` | 14.4x | 1h | 5m | critical |
+| `DonationSubmissionSlowBurn` | 6x | 6h | 30m | warning |
+| `DonationConfirmationLatencyFastBurn` | 14.4x | 1h | 5m | critical |
+| `DonationConfirmationLatencySlowBurn` | 6x | 6h | 30m | warning |
+| `DonationApiAvailabilityFastBurn` | 14.4x | 1h | 5m | critical |
+| `DonationApiAvailabilitySlowBurn` | 6x | 6h | 30m | warning |
+
+At 14.4x burn rate the monthly error budget is exhausted in ~2 days; at 6x it is exhausted in ~5 days. The Grafana dashboards in `monitoring/grafana/` include an SLO panel showing error budget remaining for each of the three SLIs. See `docs/monitoring-setup.md` for how the rules and dashboards are deployed and validated.
+
 ## Critical Surfaces
 
 ### 1. API Availability (HTTP Endpoints)
@@ -213,7 +251,7 @@ SLOs should be reviewed quarterly:
 - [x] Set up notification channels (Slack, PagerDuty, email)
 - [x] Establish review cadence (quarterly)
 - [ ] Integrate with incident management system
-- [ ] Create SLO dashboards for visibility
+- [x] Create SLO dashboards for visibility (error budget panel added for donation submission SLOs, Issue #2275)
 
 ## References
 
