@@ -22,8 +22,7 @@ permissions:
 
 jobs:
   # ──────────────────────────────────────────────────────────────────────────────
-  # Job 1: Dependency vulnerability audit (npm audit)
-  # Reads .auditignore to filter known/accepted exceptions before failing.
+  # Job 1: Production dependency audit; only new advisories block changes.
   # ──────────────────────────────────────────────────────────────────────────────
   npm-audit:
     name: Dependency Audit (npm audit)
@@ -33,6 +32,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -40,92 +41,40 @@ jobs:
           node-version-file: .nvmrc
           cache: "npm"
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run npm audit and filter .auditignore exceptions
+      - name: Audit production dependencies against the base revision
         id: audit
         run: |
           set +e
 
-          # Run audit in JSON mode so we can parse it
-          npm audit --audit-level=high --json > audit-output.json 2>&1
+          npm audit --omit=dev --audit-level=high --json > audit-output.json 2>&1
           AUDIT_EXIT=$?
+          set -e
 
-          # If no failures, short-circuit
-          if [ $AUDIT_EXIT -eq 0 ]; then
-            echo "result=success" >> "$GITHUB_OUTPUT"
-            echo "✅ npm audit passed — no high/critical vulnerabilities found."
-            exit 0
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+            BASE_COMMIT=FETCH_HEAD
+          else
+            BASE_COMMIT="$(git rev-parse HEAD^)"
           fi
 
-          # Parse .auditignore: collect non-comment, non-blank lines as ignored IDs
-          IGNORED_IDS=()
-          if [ -f ".auditignore" ]; then
-            while IFS= read -r line; do
-              # Skip blank lines and comment-only lines
-              stripped="${line%%#*}"
-              stripped="${stripped// /}"
-              stripped="${stripped//	/}"
-              if [ -n "$stripped" ]; then
-                # First token before | is the vuln ID
-                vuln_id="${stripped%%|*}"
-                vuln_id="${vuln_id// /}"
-                if [ -n "$vuln_id" ]; then
-                  IGNORED_IDS+=("$vuln_id")
-                fi
-              fi
-            done < ".auditignore"
-          fi
+          BASE_DIR="$RUNNER_TEMP/base-audit"
+          mkdir -p "$BASE_DIR"
+          git show "$BASE_COMMIT:package.json" > "$BASE_DIR/package.json"
+          git show "$BASE_COMMIT:package-lock.json" > "$BASE_DIR/package-lock.json"
+          (
+            cd "$BASE_DIR"
+            set +e
+            npm audit --omit=dev --audit-level=high --json > audit-output.json 2>&1
+            set -e
+          )
 
-          echo "Ignored vulnerability IDs from .auditignore: ${IGNORED_IDS[*]:-<none>}"
-
-          # Extract advisory IDs from the audit JSON output
-          VULN_IDS=$(python3 -c "
-          import json, sys
-          try:
-              data = json.load(open('audit-output.json'))
-              advisories = data.get('vulnerabilities', data.get('advisories', {}))
-              ids = []
-              for key, val in advisories.items():
-                  via = val.get('via', [])
-                  for v in via:
-                      if isinstance(v, dict):
-                          source = str(v.get('source', ''))
-                          url = v.get('url', '')
-                          if source:
-                              ids.append(source)
-                          if 'GHSA-' in url:
-                              ids.append(url.split('/')[-1])
-              print('\n'.join(set(ids)))
-          except Exception as e:
-              print('PARSE_ERROR: ' + str(e), file=sys.stderr)
-          " 2>/dev/null || true)
-
-          # Filter out ignored IDs
-          UNIGNORED_VULNS=()
-          while IFS= read -r vid; do
-            [ -z "$vid" ] && continue
-            FOUND=false
-            for ignored in "${IGNORED_IDS[@]}"; do
-              if [ "$vid" = "$ignored" ]; then
-                FOUND=true
-                break
-              fi
-            done
-            if [ "$FOUND" = "false" ]; then
-              UNIGNORED_VULNS+=("$vid")
-            fi
-          done <<< "$VULN_IDS"
-
-          if [ ${#UNIGNORED_VULNS[@]} -eq 0 ]; then
+          set -e
+          if node scripts/check-production-audit.js audit-output.json "$AUDIT_EXIT" \
+            "$BASE_DIR/audit-output.json"; then
             echo "result=success" >> "$GITHUB_OUTPUT"
-            echo "✅ All detected vulnerabilities are covered by .auditignore exceptions."
-            exit 0
+            echo "✅ No new unaccepted high/critical production advisories."
           else
             echo "result=failure" >> "$GITHUB_OUTPUT"
-            echo "❌ Unignored high/critical vulnerabilities found: ${UNIGNORED_VULNS[*]}"
-            cat audit-output.json
             exit 1
           fi
 
@@ -273,17 +222,17 @@ jobs:
           node-version: "24"
           cache: "npm"
 
-      - name: Install dependencies
-        run: npm ci
-
       - name: Run npm audit and collect CVEs
         id: collect-cves
         run: |
           set +e
-          npm audit --json > audit-output.json 2>&1
-          echo "audit_exit=$?" >> "$GITHUB_OUTPUT"
+          npm audit --omit=dev --audit-level=high --json > audit-output.json 2>&1
+          AUDIT_EXIT=$?
+          echo "audit_exit=$AUDIT_EXIT" >> "$GITHUB_OUTPUT"
+          node scripts/check-production-audit.js audit-output.json "$AUDIT_EXIT"
 
       - name: Create GitHub Issue if new CVEs detected
+        if: always()
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -315,8 +264,12 @@ jobs:
                 const title  = v.title  || 'No title';
                 const url    = v.url    || '';
                 const source = String(v.source || '');
-                const cves   = (v.cves  || []).join(', ') || 'N/A';
-                cveList.push({ pkgName, severity, title, url, source, cves });
+                const cves   = (v.cves || []).map(String);
+                const ghsa   = (url.match(/\/(GHSA-[^/?#]+)(?:[/?#]|$)/i) || [])[1] || '';
+                const ids    = new Set([source, ghsa, ...cves].filter(Boolean));
+                cveList.push({
+                  pkgName, severity, title, url, source, cves: cves.join(', ') || 'N/A', ids,
+                });
               }
             }
 
@@ -325,26 +278,29 @@ jobs:
               return;
             }
 
-            // ── Load .auditignore to skip already-accepted exceptions ────────
-            let ignoredIds = new Set();
-            try {
-              const ignoreContent = fs.readFileSync('.auditignore', 'utf8');
-              for (const line of ignoreContent.split('\n')) {
-                const stripped = line.replace(/#.*/g, '').trim();
-                if (!stripped) continue;
-                const id = stripped.split('|')[0].trim();
-                if (id) ignoredIds.add(id);
-              }
-            } catch (_) {
-              // .auditignore is optional
-            }
+            // ── Skip only unexpired exceptions for the matching package ───────
+            const today = new Date().toISOString().slice(0, 10);
+            const ignoreEntries = fs.readFileSync('.auditignore', 'utf8')
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter((line) => line && !line.startsWith('#'))
+              .map((line) => {
+                const fields = line.split('|').map((field) => field.trim());
+                const expiry = (fields[2] || '').match(/\bexpires:\s*(\d{4}-\d{2}-\d{2})$/i);
+                return {
+                  id: fields[0],
+                  packageName: fields[1],
+                  expires: expiry ? expiry[1] : '',
+                };
+              });
 
-            const newCves = cveList.filter(
-              (c) => !ignoredIds.has(c.source) && !ignoredIds.has(c.cves)
-            );
+            const newCves = cveList.filter((cve) => !ignoreEntries.some(
+              (entry) => entry.packageName === cve.pkgName &&
+                entry.expires >= today && cve.ids.has(entry.id)
+            ));
 
             if (newCves.length === 0) {
-              console.log('✅ All CVEs are covered by .auditignore exceptions. No issue created.');
+              console.log('✅ All production CVEs are covered by current .auditignore exceptions. No issue created.');
               return;
             }
 

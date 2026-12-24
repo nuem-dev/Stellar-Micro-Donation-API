@@ -22,16 +22,15 @@
 # ------
 # Each active (non-commented) exception occupies a single line:
 #
-#   VULN-ID | package-name | reason | expires: YYYY-MM-DD
+#   VULN-ID | package-name | reason. expires: YYYY-MM-DD
 #
 # Fields:
 #   VULN-ID      — The vulnerability identifier (npm advisory source ID,
 #                  GitHub Advisory ID such as GHSA-xxxx-xxxx-xxxx, or CVE).
 #   package-name — The exact npm package name affected.
 #   reason       — A short human-readable justification (no pipes "|" allowed).
-#   expires      — ISO-8601 date after which this exception MUST be re-evaluated.
-#                  The CI job will NOT enforce expiry automatically; the security
-#                  team is responsible for reviewing and removing stale entries.
+#   expires      — ISO-8601 date at the end of the reason, after which the
+#                  exception is rejected by CI until it has been re-reviewed.
 #
 # EXAMPLE ENTRIES (all commented out — do not uncomment without review)
 # -----------------------------------------------------------------------

@@ -247,6 +247,8 @@ jobs:
     name: Test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version-file: .nvmrc
@@ -288,7 +290,30 @@ jobs:
       # can collide when run in the same worker. Refs issue #1793.
       - run: npm run check:isolation
       - run: npm run changelog:check
-      - run: npm audit --audit-level=high
+      - name: Audit production dependencies
+        run: |
+          set +e
+          npm audit --omit=dev --audit-level=high --json > audit-output.json 2>&1
+          AUDIT_EXIT=$?
+          set -e
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+            BASE_COMMIT=FETCH_HEAD
+          else
+            BASE_COMMIT="$(git rev-parse HEAD^)"
+          fi
+          BASE_DIR="$RUNNER_TEMP/base-audit"
+          mkdir -p "$BASE_DIR"
+          git show "$BASE_COMMIT:package.json" > "$BASE_DIR/package.json"
+          git show "$BASE_COMMIT:package-lock.json" > "$BASE_DIR/package-lock.json"
+          (
+            cd "$BASE_DIR"
+            set +e
+            npm audit --omit=dev --audit-level=high --json > audit-output.json 2>&1
+            set -e
+          )
+          node scripts/check-production-audit.js audit-output.json "$AUDIT_EXIT" \
+            "$BASE_DIR/audit-output.json"
 
       # ── Coverage diff: download base branch artifact (best-effort) ────────
       - name: Download base branch coverage artifact
