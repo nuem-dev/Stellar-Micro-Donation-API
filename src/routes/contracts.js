@@ -17,7 +17,8 @@ const { requireAdmin } = require('../middleware/rbac');
 const AuditLogService = require('../services/AuditLogService');
 const asyncHandler = require('../utils/asyncHandler');
 const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../middleware/payloadSizeLimiter');
-const { validateLimit } = require('../utils/pagination');
+const { parsePaginationParams, buildPaginationMeta } = require('../utils/pagination');
+const { AppError } = require('../errors');
 
 const router = express.Router();
 
@@ -206,35 +207,18 @@ router.get('/:contractId/state', requireApiKey, requireAdmin(), asyncHandler(asy
  *   500 { success: false, error: { code: "FETCH_EVENTS_FAILED", message: string } }
  */
 router.get('/:id/events', requireApiKey, requireAdmin(), asyncHandler(async (req, res) => {
-  let limit;
+  const { limit, cursor } = parsePaginationParams(req.query);
 
-  if (req.query.limit !== undefined) {
-    const limitResult = validateLimit(req.query.limit);
-    if (!limitResult.valid) {
-      return res.status(400).json({
-        success: false,
-        error: {
-          code: 'INVALID_REQUEST',
-          message: limitResult.error,
-        },
-      });
-    }
-    limit = limitResult.value;
-  }
-
+  let data;
   try {
     const stellarService = getStellarService();
-    const data = await stellarService.getContractEvents(req.params.id, limit);
-    return res.status(200).json({ success: true, data, count: data.length });
+    data = await stellarService.getContractEvents(req.params.id, limit, cursor);
   } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: {
-        code: 'FETCH_EVENTS_FAILED',
-        message: clientErrorMessage('CONTRACTS', err, 500),
-      },
-    });
+    throw new AppError('FETCH_EVENTS_FAILED', clientErrorMessage('CONTRACTS', err, 500), 500);
   }
+
+  const pagination = buildPaginationMeta({ count: data.length, limit, cursor });
+  return res.status(200).json({ success: true, data, count: data.length, pagination });
 }));
 
 module.exports = router;

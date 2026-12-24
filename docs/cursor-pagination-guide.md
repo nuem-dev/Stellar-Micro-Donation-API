@@ -11,16 +11,51 @@ The Stellar Micro-Donation API uses cursor-based pagination for efficient, consi
 - **Scalability**: Constant query time regardless of page number
 - **Cursor Stability**: Opaque, base64-encoded cursors are forward-compatible
 
+## Shared Pagination Helper
+
+All collection endpoints must use the shared helper in `src/utils/pagination.js`. The helper is responsible for:
+
+- Parsing and validating `limit`, `cursor`, `direction`, and `snapshotAt` query parameters
+- Enforcing the maximum page size (see below) on every request
+- Encoding and decoding opaque cursors
+- Building the standard `pagination` metadata block returned with every collection response
+
+Endpoints must not implement their own `limit` parsing or clamping (for example, ad-hoc `validateLimit` helpers). If a new collection endpoint is added, it must call the shared helper rather than rolling its own pagination logic.
+
+### Enforced Max Page Size
+
+- Default page size: **20**
+- Maximum page size: **100** (`MAX_PAGE_SIZE` in `src/utils/pagination.js`)
+- Requests with `limit` greater than the maximum are clamped to 100; the response `pagination.limit` reflects the effective (clamped) value
+- Requests with a non-positive or non-numeric `limit` are rejected with `VALIDATION_ERROR`
+
+This limit is enforced centrally by the helper, so it applies uniformly to every collection endpoint and cannot be bypassed by an endpoint-specific parser.
+
 ## Supported Endpoints
 
-The following list endpoints support cursor-based pagination:
+Every collection endpoint uses the shared cursor pagination helper. The table below lists each collection endpoint, its pagination style, and its enforced maximum page size.
 
-- `GET /donations` — List all donations
-- `GET /wallets` — List all wallets
-- `GET /campaigns` — List all campaigns
-- `GET /stream/schedules` — List payment streams
-- `GET /webhooks` — List webhooks
-- `GET /wallets/{id}/balance-history` — Wallet balance history
+| Endpoint | Pagination style | Default limit | Max limit |
+| --- | --- | --- | --- |
+| `GET /donations` | Cursor (`cursor`, `direction`, `snapshotAt`) | 20 | 100 |
+| `GET /wallets` | Cursor (`cursor`, `direction`) | 20 | 100 |
+| `GET /campaigns` | Cursor (`cursor`, `direction`) | 20 | 100 |
+| `GET /stream/schedules` | Cursor (`cursor`, `direction`) | 20 | 100 |
+| `GET /webhooks` | Cursor (`cursor`, `direction`) | 20 | 100 |
+| `GET /wallets/{id}/balance-history` | Cursor (`cursor`, `direction`) | 20 | 100 |
+
+> **Note:** Offset-based parameters (`offset`, `page`) are deprecated and retained only for backward compatibility on select endpoints (see [Backward Compatibility](#backward-compatibility)). They are not a substitute for cursor pagination and are not documented as the primary style for any endpoint.
+
+## Route-Level Pagination Test
+
+A route-level test asserts that every collection endpoint returns the standard pagination metadata. The test:
+
+1. Enumerates every registered collection route (the endpoints listed in [Supported Endpoints](#supported-endpoints)).
+2. Issues a request to each route with no pagination parameters and asserts the response contains a `pagination` object with `limit`, `direction`, `nextCursor`, and `prevCursor` keys.
+3. Issues a request to each route with `limit` above the maximum (e.g., `limit=500`) and asserts the response `pagination.limit` is clamped to the enforced maximum (100).
+4. Issues a request to each route with an invalid `cursor` and asserts a `VALIDATION_ERROR` response.
+
+This test guards against regressions where a new collection endpoint is added without using the shared helper, or where an endpoint bypasses the max page size enforcement.
 
 ## Query Parameters
 
@@ -151,6 +186,7 @@ Offset-based pagination (`offset`, `page` parameters) is **deprecated** but stil
 4. **Don't parse cursors** — Treat them as opaque strings; their structure is not part of the API contract
 5. **Respect max limits** — If you request `limit=200`, it will be clamped to 100; check the response to see the actual limit
 6. **Check response metadata** — Always inspect `pagination` in the response to understand available cursors
+7. **Use the shared helper** — When adding a collection endpoint, use `src/utils/pagination.js` so limits and metadata stay consistent
 
 ## Error Handling
 
@@ -188,6 +224,17 @@ Fix by omitting `snapshotAt` or providing a valid ISO-8601 timestamp (e.g., `202
 - Snapshot queries add: `AND createdAt <= :snapshotAt` (indexed)
 - Page size impacts latency linearly; very large limits (e.g., 1000) may timeout
 - Pagination is read-only; it does not lock or hold transactions
+
+## OpenAPI Documentation
+
+All collection endpoints document the same pagination query parameters in the OpenAPI specification:
+
+- `limit` — integer, minimum 1, maximum 100, default 20
+- `cursor` — string (opaque base64url cursor)
+- `direction` — string, enum `["next", "prev"]`, default `"next"`
+- `snapshotAt` — string (ISO-8601 timestamp), optional
+
+Responses document the standard `pagination` object (`limit`, `direction`, `nextCursor`, `prevCursor`, and optional `snapshotAt`). New collection endpoints must reuse these shared parameter and schema definitions rather than redefining them.
 
 ## Migration Guide (Offset → Cursor)
 

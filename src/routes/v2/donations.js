@@ -66,32 +66,30 @@ const router = express.Router();
 const requireApiKey = require('../../middleware/apiKey');
 const { checkPermission } = require('../../middleware/rbac');
 const { PERMISSIONS } = require('../../utils/permissions');
-const { NotFoundError, ERROR_CODES } = require('../../utils/errors');
+const { NotFoundError, ValidationError, ERROR_CODES } = require('../../utils/errors');
 const asyncHandler = require('../../utils/asyncHandler');
 const Transaction = require('../../models/transaction');
-
-const DEFAULT_PAGE_SIZE = 20;
-const MAX_PAGE_SIZE = 100;
+const { parsePaginationParams, buildPaginationMeta } = require('../../utils/pagination');
 
 /**
  * GET /api/v2/donations
- * List response: { data: [...], meta: { total, page, pageSize, cursor } }
+ * List response: { data: [...], meta: { total, page, pageSize, cursor, hasMore } }
  */
 router.get('/', requireApiKey, checkPermission(PERMISSIONS.DONATIONS_READ), asyncHandler(async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-  const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, parseInt(req.query.pageSize, 10) || DEFAULT_PAGE_SIZE));
-  const offset = (page - 1) * pageSize;
+  const { limit, offset, page, pageSize, cursor } = parsePaginationParams(req.query);
 
-  const result = Transaction.getPaginated({ limit: pageSize, offset });
-  const nextOffset = offset + pageSize;
-  const cursor = result.pagination.hasMore ? Buffer.from(String(nextOffset)).toString('base64') : null;
+  const result = Transaction.getPaginated({ limit, offset });
+  const hasMore = Boolean(result.pagination && result.pagination.hasMore);
 
-  res.v2List(result.data, {
-    total: result.pagination.total,
+  res.v2List(result.data, buildPaginationMeta({
+    total: result.pagination ? result.pagination.total : result.data.length,
     page,
     pageSize,
+    limit,
+    offset,
     cursor,
-  });
+    hasMore,
+  }));
 }));
 
 /**
@@ -99,7 +97,11 @@ router.get('/', requireApiKey, checkPermission(PERMISSIONS.DONATIONS_READ), asyn
  * Single-resource response: { data: {...} }
  */
 router.get('/:id', requireApiKey, checkPermission(PERMISSIONS.DONATIONS_READ), asyncHandler(async (req, res) => {
-  const donation = Transaction.getById(req.params.id);
+  const { id } = req.params;
+  if (!id || typeof id !== 'string') {
+    throw new ValidationError('Donation id is required', ERROR_CODES.INVALID_REQUEST);
+  }
+  const donation = Transaction.getById(id);
   if (!donation) {
     throw new NotFoundError('Donation not found', ERROR_CODES.DONATION_NOT_FOUND);
   }

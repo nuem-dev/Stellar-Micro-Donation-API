@@ -24,8 +24,13 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const DOC = path.join(ROOT, 'docs', 'VERSIONING_STRATEGY.md');
+const ADR = path.join(ROOT, 'docs', 'adr', '005-api-v2-scope-and-migration-plan.md');
 const START = '<!-- API_VERSION_MATRIX:START -->';
 const END = '<!-- API_VERSION_MATRIX:END -->';
+
+// Resources that must reach v2 parity before v1 can be deprecated (ADR-005).
+const CORE_RESOURCES = ['donations', 'wallets', 'transactions', 'campaigns'];
+=======
 
 // Test-only fallbacks so the app can be imported without a full environment.
 // Real values are never needed: no request is served and no listener is started.
@@ -63,12 +68,35 @@ function groupRoutes(routes) {
 }
 
 /**
+ * Parse the resource/owner table from ADR-005, if present.
+ * Expected rows look like: | `donations` | @owner | ... |
+ * @returns {Map<string, string>} resource -> owner
+ */
+function loadOwners() {
+  const owners = new Map();
+  if (!fs.existsSync(ADR)) return owners;
+  const adr = fs.readFileSync(ADR, 'utf8');
+  for (const line of adr.split('\n')) {
+    const match = line.match(/^\|\s*`([^`]+)`\s*\|\s*([^|]+?)\s*\|/);
+    if (match) {
+      const owner = match[2].trim();
+      if (owner && owner !== 'Owner' && !/^-+$/.test(owner)) {
+        owners.set(match[1].trim(), owner);
+      }
+    }
+  }
+  return owners;
+}
+
+/**
  * Render the Markdown section between the markers.
  * @param {ReturnType<typeof groupRoutes>} grouped
+ * @param {Map<string, string>} unversioned
  * @param {number} routeCount
+ * @param {Map<string, string>} owners
  * @returns {string}
  */
-function renderMatrix({ v1, v2 }, unversioned, routeCount) {
+function renderMatrix({ v1, v2 }, unversioned, routeCount, owners = new Map()) {
   const resources = [...new Set([...v1.keys(), ...v2.keys()])].sort();
   const lines = [
     START,
@@ -78,17 +106,23 @@ function renderMatrix({ v1, v2 }, unversioned, routeCount) {
     'resource is served under that prefix; **Not started** means it is not yet',
     'available there (see [ADR-005](adr/005-api-v2-scope-and-migration-plan.md)).',
     '',
-    '| Resource | `/api/v1` | `/api/v2` | v1 routes |',
-    '|----------|-----------|-----------|-----------|',
+    '| Resource | `/api/v1` | `/api/v2` | v2 status | v1 routes | v2 routes | Owner |',
+    '|----------|-----------|-----------|-----------|-----------|-----------|-------|',
   ];
   for (const resource of resources) {
     const inV1 = v1.has(resource);
     const inV2 = v2.has(resource);
+    const isCore = CORE_RESOURCES.includes(resource);
+    let v2Status;
+    if (inV2) v2Status = 'Available';
+    else if (isCore) v2Status = 'Required for v1 deprecation';
+    else v2Status = 'Not started';
     lines.push(
-      `| \`${resource}\` | ${inV1 ? 'Available' : '—'} | ${inV2 ? 'Available' : 'Not started'} | ${v1.get(resource) || 0} |`,
+      `| \`${resource}\` | ${inV1 ? 'Available' : '—'} | ${inV2 ? 'Available' : 'Not started'} | ${v2Status} | ${v1.get(resource) || 0} | ${v2.get(resource) || 0} | ${owners.get(resource) || '—'} |`,
     );
   }
   lines.push('');
+  lines.push(`Core resources required for v1 deprecation: ${CORE_RESOURCES.map(r => `\`${r}\``).join(', ')}.`);
   lines.push(`Unversioned mounts (outside \`/api\`): ${[...unversioned.keys()].sort().map(k => `\`${k}\``).join(', ')}.`);
   lines.push(END);
   return lines.join('\n');
@@ -99,7 +133,7 @@ function build() {
   const { collectRoutes } = require('./collect-routes');
   const routes = collectRoutes(app._router);
   const grouped = groupRoutes(routes);
-  return renderMatrix(grouped, grouped.unversioned, routes.length);
+  return renderMatrix(grouped, grouped.unversioned, routes.length, loadOwners());
 }
 
 function main() {

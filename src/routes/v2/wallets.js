@@ -67,31 +67,26 @@ const { PERMISSIONS } = require('../../utils/permissions');
 const { NotFoundError, ValidationError, ERROR_CODES } = require('../../utils/errors');
 const asyncHandler = require('../../utils/asyncHandler');
 const Database = require('../../utils/database');
-
-const DEFAULT_PAGE_SIZE = 20;
-const MAX_PAGE_SIZE = 100;
+const { parsePaginationParams, buildPaginationMeta } = require('../../utils/pagination');
 
 /**
  * GET /api/v2/wallets
- * List response: { data: [...], meta: { total, page, pageSize, cursor } }
+ * List response: { data: [...], meta: { total, page, pageSize, cursor, hasMore } }
  */
 router.get('/', requireApiKey, checkPermission(PERMISSIONS.WALLETS_READ), asyncHandler(async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-  const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, parseInt(req.query.pageSize, 10) || DEFAULT_PAGE_SIZE));
-  const offset = (page - 1) * pageSize;
+  const { limit, cursor, offset } = parsePaginationParams(req.query);
 
   const [{ total }, rows] = await Promise.all([
     Database.get('SELECT COUNT(*) as total FROM users WHERE deleted_at IS NULL'),
     Database.query(
       'SELECT id, publicKey, createdAt, daily_limit, monthly_limit, per_transaction_limit FROM users WHERE deleted_at IS NULL ORDER BY id ASC LIMIT ? OFFSET ?',
-      [pageSize, offset]
+      [limit, offset]
     ),
   ]);
 
-  const hasMore = offset + rows.length < total;
-  const cursor = hasMore ? Buffer.from(String(offset + pageSize)).toString('base64') : null;
+  const meta = buildPaginationMeta({ total, limit, offset, count: rows.length, cursor });
 
-  res.v2List(rows, { total, page, pageSize, cursor });
+  res.v2List(rows, meta);
 }));
 
 /**

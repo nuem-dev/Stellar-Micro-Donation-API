@@ -156,6 +156,90 @@ function validateLimit(rawValue, { defaultValue = DEFAULT_LIMIT, max = MAX_LIMIT
 }
 
 /**
+ * Parse a list endpoint's query parameters into a standard cursor-pagination
+ * request object, enforcing the shared DEFAULT_LIMIT/MAX_LIMIT bounds.
+ *
+ * This is the single entry point every collection route should use so that
+ * page-size enforcement and cursor parsing are identical across endpoints.
+ *
+ * @param {Object} query - Express request query object.
+ * @param {Object} [options]
+ * @param {number} [options.defaultLimit] - Page size used when `limit` is omitted.
+ * @param {number} [options.maxLimit] - Maximum allowed page size.
+ * @returns {{ cursor: { timestamp: string, id: string }|null, limit: number, direction: string, snapshotAt: string|null }}
+ * @throws {ValidationError} If limit, cursor, direction or snapshotAt are invalid.
+ */
+function parseListQuery(query = {}, { defaultLimit = DEFAULT_LIMIT, maxLimit = MAX_LIMIT } = {}) {
+  const limitResult = validateLimit(query.limit, { defaultValue: defaultLimit, max: maxLimit });
+
+  if (!limitResult.valid) {
+    throw new ValidationError(
+      `Invalid limit parameter: ${limitResult.error}`,
+      null,
+      ERROR_CODES.INVALID_LIMIT
+    );
+  }
+
+  let direction = 'next';
+  if (query.direction !== undefined && query.direction !== null && query.direction !== '') {
+    const directionResult = validateEnum(query.direction, PAGINATION_DIRECTIONS);
+    if (!directionResult.valid) {
+      throw new ValidationError(
+        `Invalid direction parameter: ${directionResult.error}`,
+        null,
+        ERROR_CODES.INVALID_REQUEST
+      );
+    }
+    direction = directionResult.value;
+  }
+
+  return {
+    cursor: decodeCursor(query.cursor),
+    limit: limitResult.value,
+    direction,
+    snapshotAt: parseSnapshotAt(query.snapshotAt),
+  };
+}
+
+/**
+ * Build the standard pagination metadata block included in every collection
+ * response.  Ensures all list endpoints expose the same shape
+ * (`limit`, `direction`, `next_cursor`, `prev_cursor`, `snapshotAt`).
+ *
+ * @param {Object} options
+ * @param {Object[]} [options.items] - Page items in final response order.
+ * @param {number} [options.limit] - Requested page size.
+ * @param {string} [options.direction] - Request direction.
+ * @param {boolean} [options.hasMore] - Whether another page exists in the requested direction.
+ * @param {boolean} [options.hasCursor] - Whether the request included a cursor.
+ * @param {string} [options.timestampField] - Timestamp field name.
+ * @param {string} [options.idField] - Identifier field name.
+ * @param {string|null} [options.snapshotAt] - Optional snapshot timestamp.
+ * @returns {{ limit: number, direction: string, next_cursor: string|null, prev_cursor: string|null, snapshotAt: string|null }}
+ */
+function buildPaginationMeta({
+  items = [],
+  limit = DEFAULT_LIMIT,
+  direction = 'next',
+  hasMore = false,
+  hasCursor = false,
+  timestampField,
+  idField = 'id',
+  snapshotAt = null,
+} = {}) {
+  return buildCursorMeta({
+    items,
+    limit,
+    direction,
+    hasMore,
+    hasCursor,
+    timestampField,
+    idField,
+    snapshotAt,
+  });
+}
+
+/**
  * Parse and validate an optional ISO 8601 snapshotAt timestamp.
  *
  * When provided, callers should add `AND <timestampColumn> <= :snapshotAt` to
@@ -546,6 +630,8 @@ module.exports = {
   validateLimit,
   parseSnapshotAt,
   parseCursorPaginationQuery,
+  parseListQuery,
+  buildPaginationMeta,
   createCursorFromItem,
   compareItemsDescending,
   paginateCollection,

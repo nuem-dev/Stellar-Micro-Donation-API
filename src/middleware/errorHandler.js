@@ -183,8 +183,25 @@ function errorHandler(err, req, res, next) {
 
   res.set('Content-Language', lang);
 
+  const v2 = isV2Request(req, res);
+
   // Handle known operational errors (AppError instances)
   if (err instanceof AppError) {
+    if (v2) {
+      if (err.statusCode === 429) {
+        if (err.retryAfterSeconds != null) {
+          res.set('Retry-After', String(err.retryAfterSeconds));
+        } else if (err.resetAt) {
+          const secondsUntilReset = Math.max(
+            1,
+            Math.ceil((new Date(err.resetAt).getTime() - Date.now()) / 1000)
+          );
+          res.set('Retry-After', String(secondsUntilReset));
+          res.set('X-Limit-Reset', err.resetAt);
+        }
+      }
+      return sendProblem(res, err, req, { lang });
+    }
     const errorBody = err.toJSON();
     errorBody.error.requestId = req.id;
     // English callers keep the specific message (e.g. which permission was
@@ -223,6 +240,14 @@ function errorHandler(err, req, res, next) {
   ) {
     log.warn('ERROR_HANDLER', 'DB pool exhaustion', { requestId: req.id });
     res.set('Retry-After', '5');
+    if (v2) {
+      return sendProblem(res, err, req, {
+        status: 503,
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Server is temporarily overloaded. Please retry after a moment.',
+        lang,
+      });
+    }
     return res.status(503).json({
       success: false,
       error: {
@@ -238,6 +263,15 @@ function errorHandler(err, req, res, next) {
   // Return the same envelope as payloadSizeLimiter so clients see one 413 shape
   // whichever layer rejected the request (#1953).
   if (err.type === 'entity.too.large') {
+    if (v2) {
+      return sendProblem(res, err, req, {
+        status: 413,
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Request body too large.',
+        errors: typeof err.limit === 'number' ? [{ max_size_bytes: err.limit }] : undefined,
+        lang,
+      });
+    }
     return res.status(413).json({
       success: false,
       error: {
@@ -257,6 +291,9 @@ function errorHandler(err, req, res, next) {
   // 400 Bad Request is reserved for syntactically malformed requests (e.g. invalid JSON).
   // All validation failures are formatted here into the single documented envelope.
   if (err.name === "ValidationError" || err.name === "SchemaValidationError") {
+    if (v2) {
+      return sendProblem(res, err, req, { status: 422, code: 'VALIDATION_ERROR', lang });
+    }
     return res.status(422).json(buildValidationErrorResponse(err, req.id, lang));
   }
 
@@ -267,6 +304,14 @@ function errorHandler(err, req, res, next) {
   if (statusCode >= 400 && statusCode < 500 && err.expose) {
     const code = fallbackCodeForStatus(statusCode);
     const catalogued = ERROR_CODES[code] || ERROR_CODES.INVALID_REQUEST;
+    if (v2) {
+      return sendProblem(res, err, req, {
+        status: statusCode,
+        code: catalogued.code,
+        message: err.message || 'Invalid request',
+        lang,
+      });
+    }
     return res.status(statusCode).json(buildErrorEnvelope({
       code: catalogued.code,
       numericCode: catalogued.numeric,
@@ -280,6 +325,16 @@ function errorHandler(err, req, res, next) {
     ? (getMessage('INTERNAL_ERROR', lang) || 'An unexpected error occurred. Please try again later.')
     : err.message;
 
+  const finalStatus = statusCode >= 400 && statusCode < 600 ? statusCode : 500;
+  if (v2) {
+    return sendProblem(res, err, req, {
+      status: finalStatus,
+      code: ERROR_CODES.INTERNAL_ERROR.code,
+      message,
+      lang,
+    });
+  }
+
   const envelope = buildErrorEnvelope({
     code: ERROR_CODES.INTERNAL_ERROR.code,
     numericCode: ERROR_CODES.INTERNAL_ERROR.numeric,
@@ -287,7 +342,124 @@ function errorHandler(err, req, res, next) {
     requestId: req.id,
   });
   if (!isProduction) envelope.error.debug = { name: 'InternalError' };
-  res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 500).json(envelope);
+  res.status(finalStatus).json(envelope);
+}
+
+/**
+ * Determine whether the current request targets the v2 API surface.
+ * Intent: v2 responses adopt RFC 9457 `application/problem+json` while v1
+ * keeps the legacy `{ success: false, error: {...} }` envelope.
+ * @param {Object} req - Express request
+ * @param {Object} [res] - Express response (optional, for res.locals flag)
+ * @returns {boolean}
+ */
+function isV2Request(req, res) {
+  if (res && res.locals && res.locals.problemJson === true) return true;
+  if (req && req.locals && req.locals.problemJson === true) return true;
+  const path = (req && (req.baseUrl || req.originalUrl || req.url)) || '';
+  return typeof path === 'string' && /^\/api\/v2(\/|$|\?)/.test(path);
+}
+
+/**
+ * Map an error code to an RFC 9457 problem type URI.
+ * @param {string} code - Application error code
+ * @returns {string} - Problem type URI
+ */
+function problemTypeForCode(code) {
+  const slug = String(code || 'INTERNAL_ERROR')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `https://api.example.com/problems/${slug}`;
+}
+
+/**
+ * Build an RFC 9457 problem details document for v2 error responses.
+ * Intent: Provide a standard, machine-readable error shape with `type`,
+ * `title`, `status`, `detail`, `instance` plus `code` and `errors[]` extensions.
+ * @param {Object} err - Error object (AppError, ValidationError, or generic)
+ * @param {Object} req - Express request
+ * @param {Object} [options] - Optional overrides
+ * @returns {Object} - Problem details document
+ */
+function buildProblemDetails(err, req, options = {}) {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const lang = options.lang || parseLanguage(req && req.headers && req.headers['accept-language']);
+
+  const status = options.status
+    || (err && (err.statusCode || err.status))
+    || 500;
+  const safeStatus = status >= 400 && status < 600 ? status : 500;
+
+  const code = options.code
+    || (err && (err.errorCode || err.code))
+    || fallbackCodeForStatus(safeStatus)
+    || 'INTERNAL_ERROR';
+
+  const catalogued = ERROR_CODES[code] || ERROR_CODES.INTERNAL_ERROR || { code, message: 'Error' };
+
+  let detail;
+  if (options.message) {
+    detail = options.message;
+  } else if (err && err.name === 'ValidationError' || (err && err.name === 'SchemaValidationError')) {
+    detail = getMessage('VALIDATION_ERROR', lang) || (err && err.message) || 'Validation failed';
+  } else if (lang !== 'en') {
+    detail = getMessage(code, lang) || (err && err.message) || catalogued.message;
+  } else {
+    detail = (err && err.message) || catalogued.message || 'An error occurred';
+  }
+
+  if (isProduction && safeStatus >= 500) {
+    detail = getMessage('INTERNAL_ERROR', lang) || 'An unexpected error occurred. Please try again later.';
+  } else {
+    detail = sanitizeMessage(detail, code);
+  }
+
+  const instance = (req && (req.originalUrl || req.url)) || '';
+
+  const problem = {
+    type: problemTypeForCode(code),
+    title: catalogued.title || catalogued.message || 'Error',
+    status: safeStatus,
+    detail,
+    instance,
+    code,
+    ...(catalogued.numeric != null && { numericCode: catalogued.numeric }),
+    ...(req && req.id && { requestId: req.id }),
+    timestamp: new Date().toISOString(),
+  };
+
+  // Validation errors expose an `errors[]` extension array.
+  if (err && (err.name === 'ValidationError' || err.name === 'SchemaValidationError')) {
+    const rawDetails = Array.isArray(err.details)
+      ? err.details
+      : (err.details && Array.isArray(err.details.errors) ? err.details.errors : []);
+    problem.errors = rawDetails.map(normalizeValidationDetail);
+  } else if (options.errors && Array.isArray(options.errors)) {
+    problem.errors = options.errors;
+  } else if (err && err.details) {
+    problem.errors = Array.isArray(err.details) ? err.details : [err.details];
+  }
+
+  if (!isProduction && err && err.name) {
+    problem.debug = { name: err.name };
+  }
+
+  return problem;
+}
+
+/**
+ * Send an RFC 9457 problem+json response.
+ * @param {Object} res - Express response
+ * @param {Object} err - Error object
+ * @param {Object} req - Express request
+ * @param {Object} [options] - Optional overrides
+ * @returns {Object} - Express response
+ */
+function sendProblem(res, err, req, options = {}) {
+  const problem = buildProblemDetails(err, req, options);
+  res.set('Content-Type', 'application/problem+json');
+  return res.status(problem.status).json(problem);
 }
 
 /**
@@ -295,6 +467,14 @@ function errorHandler(err, req, res, next) {
  * Intent: Gracefully catch requests to undefined routes
  */
 function notFoundHandler(req, res) {
+  if (isV2Request(req, res)) {
+    return sendProblem(res, null, req, {
+      status: 404,
+      code: 'NOT_FOUND',
+      message: 'The requested resource was not found',
+    });
+  }
+
   res.status(404).json({
     success: false,
     error: {
@@ -313,4 +493,8 @@ module.exports = {
   formatErrorResponse,
   buildValidationErrorResponse,
   normalizeValidationDetail,
+  isV2Request,
+  problemTypeForCode,
+  buildProblemDetails,
+  sendProblem,
 };

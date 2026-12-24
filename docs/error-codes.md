@@ -125,9 +125,90 @@ npm run docs:error-codes
 
 ---
 
-## Error Response Body
+## v2 Error Responses — RFC 9457 `application/problem+json`
 
-Every error response uses this envelope:
+All `/v2` endpoints return errors as [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details
+objects with the media type `application/problem+json`.  The legacy envelope described in the
+next section is still used by v1 routes only.
+
+### Problem type mapping
+
+Every error code maps to a stable problem `type` URI of the form
+`https://api.example.com/problems/<kebab-case-code>` (derived from the code by lower-casing and
+replacing `_` with `-`), a human-readable `title`, and the HTTP `status` listed in the tables above.
+For example:
+
+| Code | Problem `type` | `title` | `status` |
+|------|----------------|---------|----------|
+| `VALIDATION_ERROR` | `https://api.example.com/problems/validation-error` | Validation Error | 400 |
+| `UNAUTHORIZED` | `https://api.example.com/problems/unauthorized` | Unauthorized | 401 |
+| `DONATION_NOT_FOUND` | `https://api.example.com/problems/donation-not-found` | Donation Not Found | 404 |
+| `INSUFFICIENT_BALANCE` | `https://api.example.com/problems/insufficient-balance` | Insufficient Balance | 422 |
+| `RATE_LIMIT_EXCEEDED` | `https://api.example.com/problems/rate-limit-exceeded` | Rate Limit Exceeded | 429 |
+| `INTERNAL_ERROR` | `https://api.example.com/problems/internal-error` | Internal Error | 500 |
+| `STELLAR_NETWORK_ERROR` | `https://api.example.com/problems/stellar-network-error` | Stellar Network Error | 503 |
+
+The `title` is the code's human-readable name (the `Meaning` column above, or a title-cased form of
+the code when no meaning is defined).  The `status` is the HTTP status from the tables above.
+
+### Extensions
+
+In addition to the standard RFC 9457 members (`type`, `title`, `status`, `detail`, `instance`),
+v2 problem responses include these extension members:
+
+| Extension | Type | Description |
+|-----------|------|-------------|
+| `code` | string | Machine-readable error code (same value as v1 `error.code`) |
+| `numericCode` | integer | Stable numeric identifier |
+| `errors` | array? | Per-field validation details, each `{ "field": string, "message": string }` |
+| `requestId` | string? | Correlation ID — include this when reporting bugs |
+| `timestamp` | string | ISO 8601 timestamp of the error |
+
+`detail` carries the human-readable message (v1 `error.message`), and `instance` carries the
+request path (e.g. `/v2/donations/123`).
+
+### Example — 400 Validation Error (v2)
+
+```json
+{
+  "type": "https://api.example.com/problems/validation-error",
+  "title": "Validation Error",
+  "status": 400,
+  "detail": "Request validation failed",
+  "instance": "/v2/donations",
+  "code": "VALIDATION_ERROR",
+  "numericCode": 1000,
+  "errors": [
+    { "field": "amount", "message": "must be a positive number" },
+    { "field": "senderPublicKey", "message": "must be a valid Stellar public key" }
+  ],
+  "requestId": "req_01HZ7GXKJ8QCVW9ABCDEF",
+  "timestamp": "2026-06-29T12:00:00.000Z"
+}
+```
+
+### Example — 404 Not Found (v2)
+
+```json
+{
+  "type": "https://api.example.com/problems/donation-not-found",
+  "title": "Donation Not Found",
+  "status": 404,
+  "detail": "Donation not found",
+  "instance": "/v2/donations/abc123",
+  "code": "DONATION_NOT_FOUND",
+  "numericCode": 3004,
+  "requestId": "req_01HZ7GXKJ8QCVW9ABCDEF",
+  "timestamp": "2026-06-29T12:00:00.000Z"
+}
+```
+
+---
+
+## Error Response Body (v1 — legacy envelope)
+
+v1 error responses use this envelope:
+=======
 
 ```json
 {

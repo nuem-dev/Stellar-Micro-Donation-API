@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * WebSocketService — real-time balance streaming (Issue #410)
+ * WebsocketService — real-time balance streaming (Issue #410)
  *
  * Protocol:
  *   connect  ws://host/ws/balances

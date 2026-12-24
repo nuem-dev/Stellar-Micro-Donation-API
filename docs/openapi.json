@@ -17,6 +17,36 @@
         }
       }
     },
+    "parameters": {
+      "Cursor": {
+        "description": "Opaque pagination cursor returned as `meta.next_cursor` (or `meta.cursor`) by the previous page. Omit to fetch the first page.",
+        "in": "query",
+        "name": "cursor",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Limit": {
+        "description": "Maximum number of items to return per page. Values above the endpoint maximum are rejected or clamped to the maximum.",
+        "in": "query",
+        "name": "limit",
+        "schema": {
+          "default": 20,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "SnapshotAt": {
+        "description": "RFC 3339 timestamp used to pin a consistent snapshot for cursor pagination. Pass the value returned in `meta.snapshotAt` on subsequent pages.",
+        "in": "query",
+        "name": "snapshotAt",
+        "schema": {
+          "format": "date-time",
+          "type": "string"
+        }
+      }
+    },
     "responses": {
       "NotFound": {
         "content": {
@@ -40,13 +70,13 @@
       },
       "V2Error": {
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/V2Error"
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
-        "description": "/api/v2 error envelope: { error: { code, message, requestId, timestamp } }"
+        "description": "/api/v2 error response in RFC 9457 problem details format: { type, title, status, detail, instance, code, errors[] }"
       },
       "ValidationError": {
         "content": {
@@ -147,6 +177,7 @@
         "type": "object"
       },
       "PaginationMeta": {
+        "description": "Standard pagination metadata returned by every collection endpoint.",
         "properties": {
           "direction": {
             "enum": [
@@ -156,7 +187,13 @@
             "example": "next",
             "type": "string"
           },
+          "hasMore": {
+            "description": "True when another page is available.",
+            "example": true,
+            "type": "boolean"
+          },
           "limit": {
+            "description": "Effective page size applied to this response.",
             "example": 20,
             "type": "integer"
           },
@@ -169,8 +206,74 @@
             "example": null,
             "nullable": true,
             "type": "string"
+          },
+          "snapshotAt": {
+            "description": "RFC 3339 timestamp pinning the snapshot used for this page; pass it back as the `snapshotAt` query parameter to keep pagination consistent.",
+            "example": "2024-01-01T00:00:00.000Z",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
           }
         },
+        "type": "object"
+      },
+      "ProblemDetails": {
+        "description": "RFC 9457 problem details object returned by every /api/v2 error response with Content-Type `application/problem+json`. The `code` and `errors` members are extensions.",
+        "properties": {
+          "code": {
+            "description": "Stable machine-readable error code (see docs/error-codes.md).",
+            "example": "NOT_FOUND",
+            "type": "string"
+          },
+          "detail": {
+            "description": "Human-readable explanation specific to this occurrence.",
+            "example": "Donation 123 was not found",
+            "type": "string"
+          },
+          "errors": {
+            "description": "Field-level validation errors, when applicable.",
+            "items": {
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "instance": {
+            "description": "URI reference identifying this occurrence (the request path).",
+            "example": "/api/v2/donations/123",
+            "type": "string"
+          },
+          "status": {
+            "description": "HTTP status code.",
+            "example": 404,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Short, human-readable summary of the problem type.",
+            "example": "Not Found",
+            "type": "string"
+          },
+          "type": {
+            "description": "URI reference identifying the problem type (see docs/error-codes.md).",
+            "example": "https://api.example.com/problems/not-found",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status"
+        ],
         "type": "object"
       },
       "UnauthorizedError": {
@@ -196,42 +299,27 @@
         "type": "object"
       },
       "V2Error": {
-        "description": "Error envelope returned by every /api/v2 endpoint. Unlike /api/v1, there is no top-level `success` field.",
-        "properties": {
-          "error": {
-            "properties": {
-              "code": {
-                "example": "NOT_FOUND",
-                "type": "string"
-              },
-              "message": {
-                "example": "Resource not found",
-                "type": "string"
-              },
-              "requestId": {
-                "example": "550e8400-e29b-41d4-a716-446655440000",
-                "nullable": true,
-                "type": "string"
-              },
-              "timestamp": {
-                "example": "2026-08-30T09:00:00.000Z",
-                "format": "date-time",
-                "type": "string"
-              }
-            },
-            "type": "object"
-          }
-        },
-        "type": "object"
+        "description": "Deprecated alias of ProblemDetails. /api/v2 errors are returned as RFC 9457 problem details with Content-Type `application/problem+json`.",
+        "$ref": "#/components/schemas/ProblemDetails"
       },
       "V2ListMeta": {
-        "description": "Pagination metadata for a /api/v2 list response.",
+        "description": "Pagination metadata for a /api/v2 list response. Uses the same cursor pagination contract as v1.",
         "properties": {
           "cursor": {
             "description": "Opaque cursor for the next page, base64-encoded; null on the last page.",
             "example": "MjA=",
             "nullable": true,
             "type": "string"
+          },
+          "hasMore": {
+            "description": "True when another page is available.",
+            "example": true,
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Effective page size applied to this response.",
+            "example": 20,
+            "type": "integer"
           },
           "page": {
             "example": 1,
@@ -242,6 +330,13 @@
             "example": 20,
             "nullable": true,
             "type": "integer"
+          },
+          "snapshotAt": {
+            "description": "RFC 3339 timestamp pinning the snapshot used for this page; pass it back as the `snapshotAt` query parameter to keep pagination consistent.",
+            "example": "2024-01-01T00:00:00.000Z",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
           },
           "total": {
             "description": "Total matching items across all pages.",
@@ -437,6 +532,17 @@
     },
     "/admin/backups": {
       "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Backup list"
@@ -890,6 +996,17 @@
       "get": {
         "deprecated": true,
         "description": "Deprecated alias of GET /admin/geo-rules/active. Sunset 1 Jan 2027; responses carry Deprecation, Sunset and Link headers.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success"
@@ -914,6 +1031,17 @@
     },
     "/admin/geo-rules": {
       "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success"
@@ -969,6 +1097,17 @@
     },
     "/admin/geo-rules/active": {
       "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success"
@@ -1388,13 +1527,13 @@
             }
           },
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
           }
         ],
         "responses": {
@@ -1422,6 +1561,15 @@
     "/api/v2/corporate-matching": {
       "get": {
         "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
+          },
           {
             "in": "query",
             "name": "status",
@@ -1523,23 +1671,13 @@
       "get": {
         "parameters": [
           {
-            "in": "query",
-            "name": "page",
-            "schema": {
-              "default": 1,
-              "minimum": 1,
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "pageSize",
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
           }
         ],
         "responses": {
@@ -1626,23 +1764,13 @@
       "get": {
         "parameters": [
           {
-            "in": "query",
-            "name": "page",
-            "schema": {
-              "default": 1,
-              "minimum": 1,
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "pageSize",
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
           }
         ],
         "responses": {
@@ -1726,20 +1854,13 @@
       "get": {
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "cursor",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
           },
           {
             "in": "query",
@@ -2327,20 +2448,13 @@
       "get": {
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "cursor",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
           }
         ],
         "responses": {
@@ -2639,6 +2753,17 @@
     },
     "/stream/schedules": {
       "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
+          }
+        ],
         "responses": {
           "200": {
             "description": "List of schedules"
@@ -2719,19 +2844,13 @@
       "get": {
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "default": 20,
-              "type": "integer"
-            }
+            "$ref": "#/components/parameters/Limit"
           },
           {
-            "in": "query",
-            "name": "cursor",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/SnapshotAt"
           },
           {
             "description": "Minimum transaction amount in XLM. Must be a positive, finite decimal with at most 7 decimal places (compared in stroops).",
@@ -3000,15 +3119,15 @@
       "name": "AdminBackups"
     },
     {
-      "description": "/api/v2 donation endpoints, using the standardized envelope (Issue",
+      "description": "/api/v2 donation endpoints, using the standardized envelope and RFC 9457 problem details for errors",
       "name": "V2 Donations"
     },
     {
-      "description": "/api/v2 wallet endpoints, using the standardized envelope (Issue",
+      "description": "/api/v2 wallet endpoints, using the standardized envelope and RFC 9457 problem details for errors",
       "name": "V2 Wallets"
     },
     {
-      "description": "/api/v2 corporate matching program endpoints (admin-only), using the standardized envelope (Issue",
+      "description": "/api/v2 corporate matching program endpoints (admin-only), using the standardized envelope and RFC 9457 problem details for errors",
       "name": "V2 Corporate Matching"
     },
     {

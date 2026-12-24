@@ -21,6 +21,7 @@ to go from a fresh clone to an open PR.
 12. [Implementation Notes & Work Tracking](#12-implementation-notes--work-tracking)
 13. [Security](#13-security)
 14. [Key Documentation](#14-key-documentation)
+15. [File Naming Conventions](#15-file-naming-conventions)
 
 ---
 
@@ -237,6 +238,7 @@ npm run openapi:check              # spec is up to date
 npm run migrate:status             # no pending unapplied migrations
 npm run check:parse                # every src/ and scripts/ file parses
 node scripts/check-test-naming.js  # no new legacy-named test files
+node scripts/check-import-case.js  # no case-mismatched imports
 npm run verify                     # aggregate: runs every guard script above
 ```
 
@@ -487,3 +489,48 @@ When working on a feature, these docs will save you time:
 | API endpoint examples | [docs/api-examples.md](docs/api-examples.md) |
 | Architecture overview | [docs/architecture/architecture.md](docs/architecture/architecture.md) |
 | Troubleshooting | [docs/developer-troubleshooting-guide.md](docs/developer-troubleshooting-guide.md) |
+
+---
+
+## 15. File Naming Conventions
+
+File names must be consistent so that imports resolve identically on case-sensitive
+filesystems (Linux CI) and case-insensitive ones (macOS). Case mismatches between a
+file name and its `require`/`import` path are a common source of "works on my
+machine" failures.
+
+### Conventions
+
+| Kind | Convention | Example |
+|------|------------|---------|
+| Service / class modules (`src/services/`) | **PascalCase** | `src/services/WebsocketService.js` |
+| Route modules (`src/routes/`) | **camelCase** | `src/routes/claimableBalances.js` |
+| Non-JS assets (docs, JSON, YAML, SQL) | **kebab-case** | `docs/test-naming-convention.md` |
+
+- Name a module after the class or router it exports.
+- Do not mix conventions within a directory — `src/services/` is PascalCase only,
+  `src/routes/` is camelCase only.
+- Kebab-case is reserved for non-JS assets; do not use it for `.js` modules.
+
+### Renaming files
+
+- Always rename with `git mv` so Git records the rename and history is preserved:
+  ```bash
+  git mv src/services/websocketService.js src/services/WebsocketService.js
+  ```
+- Update **every** import/require path that references the file in the **same PR**.
+  A rename without its import updates breaks the build.
+- Do renames as a single mechanical PR (no behavioural changes mixed in) so the
+  diff is easy to review and revert.
+
+### Case-sensitive import check
+
+CI runs `node scripts/check-import-case.js`, which verifies that every relative
+`require`/`import` resolves with the exact casing of the file on disk. Run it
+locally before opening a PR:
+
+```bash
+node scripts/check-import-case.js
+```
+
+Any case-mismatched import fails the check and blocks merge.
