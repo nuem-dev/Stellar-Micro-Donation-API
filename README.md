@@ -1,29 +1,29 @@
 # Stellar Micro-Donation API
 
-## Development container
-
-Open this repository in GitHub Codespaces or VS Code with the Dev Containers extension to get the project’s Node 24 development environment. The container installs dependencies with `npm ci` and forwards port 3000. Configure the required environment variables from `.env.example` before starting the API.
-
-
 [![CI](https://github.com/Manuel1234477/Stellar-Micro-Donation-API/workflows/CI/badge.svg)](https://github.com/Manuel1234477/Stellar-Micro-Donation-API/actions/workflows/ci.yml)
 [![Security Scan](https://github.com/Manuel1234477/Stellar-Micro-Donation-API/workflows/Security%20Scan/badge.svg)](https://github.com/Manuel1234477/Stellar-Micro-Donation-API/actions/workflows/security-scan.yml)
 [![Container Security](https://github.com/Manuel1234477/Stellar-Micro-Donation-API/workflows/Container%20Image%20Vulnerability%20Scan/badge.svg)](https://github.com/Manuel1234477/Stellar-Micro-Donation-API/actions/workflows/container-scan.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A Node.js/Express API for micro-donations on the Stellar network. It supports one-time donations, recurring donation schedules, wallet management, and donation analytics.
+A Node.js/Express backend for micro-donations on the Stellar network. It handles one-time and recurring donations, wallet management, donation analytics, Soroban smart contracts, and an admin plane. It exposes a versioned REST API, GraphQL, WebSockets, and Server-Sent Events (SSE).
 
-- [Quickstart](#quickstart)
+- [Quick start](#quick-start)
+- [Architecture](#architecture)
+- [API surface](#api-surface)
 - [Configuration](#configuration)
-- [API](#api)
+- [Deployment](#deployment)
 - [Development](#development)
 - [Documentation](#documentation)
 - [Contributing](#contributing)
+- [Security](#security)
 
-## Quickstart
+## Quick start
 
-Requires Node.js 24 or later and npm 10 or later. With `MOCK_STELLAR=true` the API runs without a Stellar account or network access.
+Requires Node.js 24+ and npm 10+. With `MOCK_STELLAR=true` the API runs without a Stellar account or network access. This takes about five minutes on a clean checkout.
 
 ```bash
 npm install
+npm run generate-key          # prints a 64-hex ENCRYPTION_KEY
 cp .env.example .env
 ```
 
@@ -33,18 +33,17 @@ Edit `.env` and set:
 |----------|-------|
 | `MOCK_STELLAR` | `true` |
 | `API_KEYS` | any local key, for example `dev_key_change_me` |
-| `ENCRYPTION_KEY` | 64 hex characters from `npm run generate-key` |
+| `ENCRYPTION_KEY` | the value printed by `npm run generate-key` |
 
-Then initialise the database and start the server:
+Then initialise the database, apply migrations, and start the server:
 
 ```bash
 npm run init-db
+npm run migrate
 npm start
 ```
 
-For auto-reload while you edit code, run `npm run dev` instead of `npm start`.
-
-Verify the server is running. The versioned health endpoint is `/api/v1/health`:
+Use `npm run dev` instead of `npm start` for auto-reload. Verify the server is up:
 
 ```bash
 curl http://localhost:3000/api/v1/health
@@ -65,9 +64,55 @@ curl -X POST http://localhost:3000/api/v1/donations \
 
 The step-by-step guide, including troubleshooting, is in [docs/quickstart.md](docs/quickstart.md).
 
+## Architecture
+
+```
+                 ┌──────────────────────────────────────────────┐
+  Clients ──────▶│  Express app (src/)                          │
+  (REST, GraphQL,│  ├─ routes/      REST v1 + v2, GraphQL, SSE   │
+   WebSocket,    │  ├─ services/    donations, wallets, streams │
+   SSE)          │  ├─ middleware/  auth, rate limit, errors    │
+                 │  ├─ migrations/  SQLite schema               │
+                 │  └─ admin/       admin plane                 │
+                 └───────┬───────────────────────┬──────────────┘
+                         │                       │
+                 ┌───────▼───────┐       ┌───────▼──────────────┐
+                 │ SQLite        │       │ Stellar / Soroban    │
+                 │ (single file) │       │ Horizon + contracts  │
+                 └───────────────┘       └──────────────────────┘
+```
+
+- **REST API**: versioned under `/api/v1` and `/api/v2`.
+- **GraphQL**: schema-backed query endpoint for integrators.
+- **WebSockets and SSE**: real-time donation and schedule updates.
+- **Soroban contracts**: on-chain donation logic.
+- **Admin plane**: operational endpoints behind elevated permissions.
+
+Components and data flow are described in [docs/architecture/architecture.md](docs/architecture/architecture.md).
+
+## API surface
+
+Authenticate requests with the `X-API-Key` header. Use `npm run keys:create` to create database-backed keys and `npm run keys:list` to list them. Roles and permissions are covered in [docs/authentication.md](docs/authentication.md) and [docs/permissions.md](docs/permissions.md).
+
+| Area | Endpoints |
+|------|-----------|
+| Donations | `POST /api/v1/donations`, `GET /api/v1/donations`, `GET /api/v1/donations/recent`, `GET /api/v1/donations/:id`, `POST /api/v1/donations/verify` |
+| Wallets | `POST /api/v1/wallets`, `GET /api/v1/wallets`, `GET /api/v1/wallets/:id`, `GET /api/v1/wallets/:publicKey/transactions` |
+| Recurring donations | `POST /api/v1/stream/create`, `GET /api/v1/stream/schedules`, `GET /api/v1/stream/schedules/:id`, `DELETE /api/v1/stream/schedules/:id` |
+| Statistics | `GET /api/v1/stats/daily`, `GET /api/v1/stats/weekly`, `GET /api/v1/stats/summary`, `GET /api/v1/stats/donors`, `GET /api/v1/stats/recipients` |
+| Transactions | `GET /api/v1/transactions`, `POST /api/v1/transactions/sync` |
+| Health | `GET /api/v1/health` |
+
+The v2 routes, GraphQL schema, WebSocket/SSE channels, and admin endpoints are documented in the references below.
+
+- Endpoint reference: [docs/api-reference.md](docs/api-reference.md)
+- Machine-readable OpenAPI spec: [docs/openapi.json](docs/openapi.json)
+- Copy-paste examples: [docs/api-examples.md](docs/api-examples.md) and [examples/API_CURL_EXAMPLES.md](examples/API_CURL_EXAMPLES.md)
+- Postman collection: [examples/Stellar-Micro-Donation-API.postman_collection.json](examples/Stellar-Micro-Donation-API.postman_collection.json)
+
 ## Configuration
 
-Settings are read from `.env` in the project root. The variables below are the ones most setups need. The full reference, with defaults and validation rules, is in [docs/configuration.md](docs/configuration.md).
+Settings are read from `.env` in the project root. The full reference, with defaults and validation rules, is in [docs/configuration.md](docs/configuration.md).
 
 | Variable | Required | Description |
 |----------|----------|-------------|
@@ -79,31 +124,19 @@ Settings are read from `.env` in the project root. The variables below are the o
 | `HORIZON_URL` | No | Overrides the Horizon endpoint for the selected network |
 | `DB_PATH` | No (`./data/stellar_donations.db`) | Location of the SQLite database file |
 
-SQLite is a single-writer store. Run one API replica per database file. Do not share the database file across instances or place it on NFS or another network filesystem. Multi-instance and production topology guidance is in [docs/deployment.md](docs/deployment.md).
-
 Check your configuration before starting:
 
 ```bash
 npm run validate-env
 ```
 
-## API
+## Deployment
 
-All endpoints are versioned under `/api/v1`. Authenticate every request with the `X-API-Key` header. Use `npm run keys:create` to create database-backed keys and `npm run keys:list` to list them. For roles and permissions, see [docs/authentication.md](docs/authentication.md) and [docs/permissions.md](docs/permissions.md).
+SQLite is a single-writer store. Run one API replica per database file. Do not share the database file across instances or place it on NFS or another network filesystem.
 
-| Area | Endpoints |
-|------|-----------|
-| Donations | `POST /api/v1/donations`, `GET /api/v1/donations`, `GET /api/v1/donations/recent`, `GET /api/v1/donations/:id`, `POST /api/v1/donations/verify` |
-| Wallets | `POST /api/v1/wallets`, `GET /api/v1/wallets`, `GET /api/v1/wallets/:id`, `GET /api/v1/wallets/:publicKey/transactions` |
-| Recurring donations | `POST /api/v1/stream/create`, `GET /api/v1/stream/schedules`, `GET /api/v1/stream/schedules/:id`, `DELETE /api/v1/stream/schedules/:id` |
-| Statistics | `GET /api/v1/stats/daily`, `GET /api/v1/stats/weekly`, `GET /api/v1/stats/summary`, `GET /api/v1/stats/donors`, `GET /api/v1/stats/recipients` |
-| Transactions | `GET /api/v1/transactions`, `POST /api/v1/transactions/sync` |
-| Health | `GET /api/v1/health` |
-
-- Endpoint reference with request and response shapes: [docs/api-reference.md](docs/api-reference.md)
-- Machine-readable OpenAPI spec: [docs/openapi.json](docs/openapi.json)
-- Copy-paste examples: [docs/api-examples.md](docs/api-examples.md) and [examples/API_CURL_EXAMPLES.md](examples/API_CURL_EXAMPLES.md)
-- Postman collection: [examples/Stellar-Micro-Donation-API.postman_collection.json](examples/Stellar-Micro-Donation-API.postman_collection.json)
+- Deployment topology: [docs/deployment.md](docs/deployment.md)
+- Production checklist: [docs/production-deployment.md](docs/production-deployment.md)
+- Development container: open this repository in GitHub Codespaces or VS Code with the Dev Containers extension to get the Node 24 environment. The container runs `npm ci` and forwards port 3000.
 
 ## Development
 
@@ -143,14 +176,17 @@ The full documentation index is at [docs/README.md](docs/README.md). Frequently 
 - [Deployment](docs/deployment.md) and [Production deployment](docs/production-deployment.md)
 - [Troubleshooting](docs/developer-troubleshooting-guide.md) and [quick reference](docs/troubleshooting-quick-reference.md)
 - [API key rotation](docs/api-key-rotation.md)
+- [Database schema](docs/database-schema.md)
 - [Stellar concepts](docs/stellar-concepts.md) for contributors new to Stellar
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. All CI checks must pass before merge. Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md); do not open public issues for them.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. All CI checks must pass before merge.
+
+## Security
+
+Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md); do not open public issues for them.
 
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE).
-
-See [docs/database-schema.md](docs/database-schema.md) for the database schema (generated from the migrations).

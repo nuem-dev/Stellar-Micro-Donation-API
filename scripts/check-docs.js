@@ -11,6 +11,7 @@
  *  - any checked Markdown file runs an `npm run <script>` / `npm <script>` that is not defined in package.json
  *  - any checked Markdown file references an UPPER_SNAKE_CASE env var not declared in src/config/envSchema.js
  *  - README.md or docs/quickstart.md shows an unversioned API path (use /api/v1)
+ *  - docs/adr/ contains two ADR files sharing the same numeric prefix
  *
  * Usage: node scripts/check-docs.js
  */
@@ -175,6 +176,26 @@ function checkUnversioned(file, content) {
   });
 }
 
+function checkAdrNumbers(adrDir) {
+  if (!fs.existsSync(adrDir)) return;
+  const seen = new Map();
+  for (const entry of fs.readdirSync(adrDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    const match = /^(\d{3,4})-/.exec(entry.name);
+    if (!match) continue;
+    const number = match[1];
+    if (!seen.has(number)) {
+      seen.set(number, []);
+    }
+    seen.get(number).push(entry.name);
+  }
+  for (const [number, files] of seen) {
+    if (files.length > 1) {
+      fail('docs/adr', `duplicate ADR number ${number} (${files.join(', ')})`);
+    }
+  }
+}
+
 function main() {
   const readme = path.join(ROOT, 'README.md');
   const quickstart = path.join(ROOT, 'docs', 'quickstart.md');
@@ -199,6 +220,7 @@ function main() {
   if (fs.existsSync(quickstart)) {
     checkUnversioned('docs/quickstart.md', fs.readFileSync(quickstart, 'utf8'));
   }
+  checkAdrNumbers(path.join(ROOT, 'docs', 'adr'));
 
   if (errors.length > 0) {
     console.error(`check-docs: ${errors.length} problem(s) found`);
@@ -216,6 +238,7 @@ module.exports = {
   checkLinks,
   checkReadme,
   checkUnversioned,
+  checkAdrNumbers,
   checkInlineCodePaths,
   checkNpmScripts,
   checkEnvVars,

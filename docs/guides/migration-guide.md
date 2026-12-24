@@ -1,12 +1,8 @@
 # Error Handling Migration Guide
 
-## Overview
+This document has been merged into the canonical migration guide: [Migration Guide](../migration-guide.md).
 
-This guide helps you migrate existing routes and services to use the unified error handling system.
 
-## Quick Start
-
-### 1. Import Error Classes
 
 Add this to the top of your route or service file:
 
@@ -22,7 +18,7 @@ const {
 } = require('../utils/errors');
 ```
 
-### 2. Update Route Handlers
+
 
 Change from manual error responses to throwing error classes:
 
@@ -65,7 +61,7 @@ router.get('/:id', async (req, res, next) => {
 });
 ```
 
-### 3. Update Services
+
 
 Services should throw error classes instead of generic Error objects:
 
@@ -98,9 +94,7 @@ async getWallet(publicKey) {
 }
 ```
 
-## Migration Patterns
 
-### Pattern 1: Validation Errors
 
 #### Before:
 ```javascript
@@ -140,7 +134,7 @@ if (isNaN(amount) || amount <= 0) {
 }
 ```
 
-### Pattern 2: Not Found Errors
+
 
 #### Before:
 ```javascript
@@ -162,7 +156,7 @@ if (!user) {
 }
 ```
 
-### Pattern 3: Authorization Errors
+
 
 #### Before:
 ```javascript
@@ -186,7 +180,7 @@ if (!hasPermission(req.user, 'admin')) {
 }
 ```
 
-### Pattern 4: Business Logic Errors
+
 
 #### Before:
 ```javascript
@@ -208,7 +202,7 @@ if (balance < amount) {
 }
 ```
 
-### Pattern 5: Database Errors
+
 
 #### Before:
 ```javascript
@@ -232,7 +226,7 @@ db.query(sql, params, (err, rows) => {
 });
 ```
 
-### Pattern 6: Generic Catch Blocks
+
 
 #### Before:
 ```javascript
@@ -255,9 +249,7 @@ try {
 }
 ```
 
-## Route-by-Route Migration Checklist
 
-### For Each Route File:
 
 - [ ] Import error classes at the top
 - [ ] Add `next` parameter to all route handlers
@@ -267,7 +259,7 @@ try {
 - [ ] Keep try-catch blocks that need cleanup logic
 - [ ] Update tests to expect new error format
 
-### For Each Service File:
+
 
 - [ ] Import error classes at the top
 - [ ] Replace `throw new Error()` with specific error classes
@@ -275,32 +267,28 @@ try {
 - [ ] Update JSDoc comments to document thrown errors
 - [ ] Update tests to expect new error types
 
-## Files to Migrate
 
-### Priority 1 (Core Routes)
 - [x] `src/routes/donation.js` - ✅ Migrated
 - [ ] `src/routes/wallet.js`
 - [ ] `src/routes/transaction.js`
 - [ ] `src/routes/stats.js`
 - [ ] `src/routes/stream.js`
 
-### Priority 2 (Services)
+
 - [x] `src/services/MockStellarService.js` - ✅ Migrated
 - [ ] `src/services/StellarService.js`
 - [ ] `src/services/RecurringDonationScheduler.js`
 
-### Priority 3 (Middleware)
+
 - [x] `src/middleware/rbacMiddleware.js` - ✅ Migrated
 - [x] `src/middleware/errorHandler.js` - ✅ Created
 
-### Priority 4 (Utilities)
+
 - [x] `src/utils/database.js` - ✅ Migrated
 - [ ] `src/utils/feeCalculator.js`
 - [ ] `src/utils/permissions.js`
 
-## Testing Your Migration
 
-### 1. Unit Tests
 
 Update your tests to check for error classes:
 
@@ -312,7 +300,7 @@ it('should throw ValidationError for invalid amount', async () => {
 });
 ```
 
-### 2. Integration Tests
+
 
 Verify error response format:
 
@@ -334,7 +322,7 @@ it('should return 400 with correct error format', async () => {
 });
 ```
 
-### 3. Manual Testing
+
 
 Test each endpoint with:
 - Valid data (should work as before)
@@ -342,9 +330,7 @@ Test each endpoint with:
 - Missing data (should return new error format)
 - Unauthorized access (should return new error format)
 
-## Common Pitfalls
 
-### ❌ Don't Do This:
 
 ```javascript
 // Don't mix old and new patterns
@@ -372,7 +358,7 @@ try {
 }
 ```
 
-### ✅ Do This Instead:
+
 
 ```javascript
 // Use consistent error handling
@@ -401,27 +387,21 @@ try {
 }
 ```
 
-## Rollback Plan
 
-If you need to rollback:
 
 1. Keep old error handling code commented out during migration
 2. Test thoroughly before removing old code
 3. Use feature flags to toggle between old and new error handling
 4. Monitor error logs after deployment
 
-## Support
 
-If you encounter issues during migration:
 
 1. Check `error-handling.md` for documentation
 2. Review `src/routes/donation.js` for reference implementation
 3. Check error utility: `src/utils/errors.js`
 4. Review error middleware: `src/middleware/errorHandler.js`
 
-## Completion Checklist
 
-- [x] Error utility created (`src/utils/errors.js`)
 - [x] Error middleware created (`src/middleware/errorHandler.js`)
 - [x] App.js updated to use error middleware
 - [x] Documentation created (`error-handling.md`)
@@ -430,8 +410,4 @@ If you encounter issues during migration:
 - [x] Example service migrated (`src/services/MockStellarService.js`)
 - [x] Database utility migrated (`src/utils/database.js`)
 - [x] RBAC middleware migrated (`src/middleware/rbacMiddleware.js`)
-- [ ] All routes migrated
-- [ ] All services migrated
-- [ ] All tests updated
-- [ ] Integration tests passing
-- [ ] Documentation reviewed
+

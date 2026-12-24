@@ -14,23 +14,33 @@ The Feature Flags Runtime System provides dynamic feature control without requir
 
 ## Architecture
 
-### Single Source of Truth (#1775)
+### Single Source of Truth (#1775, #2263)
+
+Feature flags are consolidated behind a single `FeatureFlagService` implemented in
+`src/utils/featureFlags.js`. That module is the only place that owns flag storage,
+the in-memory cache, and flag evaluation. Every other module is a thin consumer.
 
 | Concern | Module |
 |---------|--------|
-| Flag store, cache and evaluation | `src/utils/featureFlags.js` (only implementation) |
-| Route gating / `req.flags` | `src/middleware/featureFlags.js` (thin wrapper, no state) |
-| Flag management API | `src/routes/admin/featureFlags.js` mounted at `/admin/feature-flags` |
+| Flag store, cache and evaluation (`FeatureFlagService`) | `src/utils/featureFlags.js` (only implementation) |
+| Route gating / `req.flags` | `src/middleware/featureFlags.js` (thin consumer, no state) |
+| Flag management API (only write API, admin-only) | `src/routes/admin/featureFlags.js` mounted at `/admin/feature-flags` |
 | Client read-only API | `src/routes/feature-flags.js` mounted at `/api/v1/feature-flags` (`/feature-flags` redirects) |
+
+**Write API:** the admin router is the only endpoint that mutates flags. The public
+router is strictly read-only and delegates all evaluation to `FeatureFlagService`.
+There is no second write path; any flag change must go through
+`/admin/feature-flags` (RBAC: `ADMIN_ALL`).
 
 **Env defaults vs runtime toggles:** `FEATURE_FLAGS=name=on,other=off` only seeds
 global flags that do not exist yet. Once a flag is in the database (created by the
 env loader or toggled via the admin API) the database value wins and a restart
 does not revert it. Accepted "on" values: `on`, `true`, `1`, `yes`.
 
-**Propagation:** every reader evaluates through the same cache. A toggle through the
-admin API invalidates the local cache immediately; other processes pick it up
-within the 10-second TTL (`CACHE_TTL_MS`).
+**Propagation:** every reader (middleware, public route, backend callers) evaluates
+through the same `FeatureFlagService` cache. A toggle through the admin API
+invalidates the local cache immediately; other processes pick it up within the
+10-second TTL (`CACHE_TTL_MS`).
 
 ### Three-Level Scope Hierarchy
 
@@ -306,9 +316,10 @@ async function getFlag(flagName) {
 
 ### Backend Usage (Node.js)
 
-#### Using Feature Flags Utility
+#### Using the FeatureFlagService
 
 ```javascript
+// src/utils/featureFlags.js is the single FeatureFlagService implementation
 const featureFlagsUtil = require('../utils/featureFlags');
 
 // Check if flag is enabled for current API key
@@ -337,6 +348,9 @@ console.log(`Cache age: ${stats.cacheAgeMs}ms, TTL: ${stats.ttlMs}ms`);
 ```
 
 #### Setting or Clearing Overrides (in tests)
+
+Overrides are normally written only through the admin API. In tests you may call the
+service directly:
 
 ```javascript
 const featureFlagsUtil = require('../utils/featureFlags');
@@ -605,8 +619,8 @@ SELECT * FROM audit_logs WHERE action LIKE 'FEATURE_FLAG%';
 ### API Key Permissions
 
 Feature flag endpoints require:
-- **Admin endpoints**: `ADMIN_ALL` permission
-- **Public endpoints**: Standard API key authentication
+- **Admin endpoints** (`/admin/feature-flags`): `ADMIN_ALL` permission — the only write API
+- **Public endpoints** (`/api/v1/feature-flags`): Standard API key authentication, read-only
 
 ### Audit Logging
 

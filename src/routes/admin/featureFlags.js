@@ -26,6 +26,24 @@ const asyncHandler = require('../../utils/asyncHandler');
 const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../../middleware/payloadSizeLimiter');
 
 /**
+ * Single source of truth for flag storage/evaluation is the consolidated
+ * FeatureFlagService exported by src/utils/featureFlags.js. This router is the
+ * only write API for feature flags and is admin-only (ADMIN_ALL).
+ *
+ * Every write below goes through the service, which owns the shared cache and
+ * invalidates/refreshes it after each mutation. No direct DB access here.
+ */
+const featureFlagService = featureFlagsUtil.FeatureFlagService || featureFlagsUtil;
+
+async function invalidateFlagCache() {
+  if (typeof featureFlagService.invalidateCache === 'function') {
+    await featureFlagService.invalidateCache();
+  } else if (typeof featureFlagService.refreshCache === 'function') {
+    await featureFlagService.refreshCache();
+  }
+}
+
+/**
  * GET /admin/feature-flags
  * List all feature flags with optional filtering
  * 
@@ -290,11 +308,12 @@ router.post('/', checkPermission(PERMISSIONS.ADMIN_ALL), createFlagSchema, paylo
       );
     }
 
-    // Create the flag
-    const flag = await featureFlagsUtil.setFlag(name, enabled, scope, scope_value, {
+    // Create the flag via the consolidated service (owns storage + cache)
+    const flag = await featureFlagService.setFlag(name, enabled, scope, scope_value, {
       description,
       updatedBy: `admin:${req.user?.id || 'unknown'}`
     });
+    await invalidateFlagCache();
 
     // Audit log: Flag created
     AuditLogService.log({
@@ -380,8 +399,8 @@ router.patch('/:name', checkPermission(PERMISSIONS.ADMIN_ALL), updateFlagSchema,
       throw new NotFoundError(`Feature flag not found: ${name}`);
     }
 
-    // Update the flag
-    const flag = await featureFlagsUtil.setFlag(
+    // Update the flag via the consolidated service (owns storage + cache)
+    const flag = await featureFlagService.setFlag(
       name,
       enabled !== undefined ? enabled : existing.enabled,
       scope,
@@ -391,6 +410,7 @@ router.patch('/:name', checkPermission(PERMISSIONS.ADMIN_ALL), updateFlagSchema,
         updatedBy: `admin:${req.user?.id || 'unknown'}`
       }
     );
+    await invalidateFlagCache();
 
     // Audit log: Flag updated
     AuditLogService.log({
@@ -451,8 +471,8 @@ router.delete('/:name', checkPermission(PERMISSIONS.ADMIN_ALL), asyncHandler(asy
       throw new ValidationError('scope query parameter is required', { field: 'scope' });
     }
 
-    // Delete the flag
-    const deleted = await featureFlagsUtil.deleteFlag(
+    // Delete the flag via the consolidated service (owns storage + cache)
+    const deleted = await featureFlagService.deleteFlag(
       name,
       scope,
       scope_value,
@@ -462,6 +482,7 @@ router.delete('/:name', checkPermission(PERMISSIONS.ADMIN_ALL), asyncHandler(asy
     if (!deleted) {
       throw new NotFoundError(`Feature flag not found: ${name}`);
     }
+    await invalidateFlagCache();
 
     // Audit log: Flag deleted
     AuditLogService.log({
@@ -512,8 +533,8 @@ router.post('/:flag/enable', checkPermission(PERMISSIONS.ADMIN_ALL), payloadSize
       null
     );
 
-    // Set or update flag to enabled
-    const flagRecord = await featureFlagsUtil.setFlag(
+    // Set or update flag to enabled via the consolidated service
+    const flagRecord = await featureFlagService.setFlag(
       flag,
       true,
       featureFlagsUtil.FLAG_SCOPES.GLOBAL,
@@ -523,6 +544,7 @@ router.post('/:flag/enable', checkPermission(PERMISSIONS.ADMIN_ALL), payloadSize
         updatedBy: `admin:${req.user?.id || 'unknown'}`
       }
     );
+    await invalidateFlagCache();
 
     // Audit log
     AuditLogService.log({
@@ -574,8 +596,8 @@ router.post('/:flag/disable', checkPermission(PERMISSIONS.ADMIN_ALL), payloadSiz
       null
     );
 
-    // Set or update flag to disabled
-    const flagRecord = await featureFlagsUtil.setFlag(
+    // Set or update flag to disabled via the consolidated service
+    const flagRecord = await featureFlagService.setFlag(
       flag,
       false,
       featureFlagsUtil.FLAG_SCOPES.GLOBAL,
@@ -585,6 +607,7 @@ router.post('/:flag/disable', checkPermission(PERMISSIONS.ADMIN_ALL), payloadSiz
         updatedBy: `admin:${req.user?.id || 'unknown'}`
       }
     );
+    await invalidateFlagCache();
 
     // Audit log
     AuditLogService.log({
@@ -647,8 +670,8 @@ router.post('/:flag/override',
         throw new ValidationError('Invalid flag name', { field: 'flag' });
       }
 
-      // Set flag override for this API key
-      const override = await featureFlagsUtil.setFlagOverrideForKey(
+      // Set flag override for this API key via the consolidated service
+      const override = await featureFlagService.setFlagOverrideForKey(
         flag,
         enabled,
         api_key_id,
@@ -657,6 +680,7 @@ router.post('/:flag/override',
           updatedBy: `admin:${req.user?.id || 'unknown'}`
         }
       );
+      await invalidateFlagCache();
 
       // Audit log
       AuditLogService.log({

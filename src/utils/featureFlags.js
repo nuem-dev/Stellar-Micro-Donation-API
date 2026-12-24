@@ -1,21 +1,24 @@
 /**
- * Feature Flags Utility - Feature Flag Evaluation Engine
- * 
- * RESPONSIBILITY: Feature flag evaluation with multi-level scope support
+ * Feature Flags Utility - Feature Flag Service
+ *
+ * RESPONSIBILITY: Single source of truth for feature flag storage, caching,
+ * evaluation and mutation.
  * OWNER: Platform Team
  * DEPENDENCIES: Database, logging
- * 
+ *
  * Provides efficient flag evaluation with support for global, per-environment,
  * and per-API-key scopes. Implements caching for performance and audit logging
  * for compliance.
  *
- * SOURCE OF TRUTH (#1775): this module is the only feature flag store.
+ * SOURCE OF TRUTH (#1775, #2263): this module is the only feature flag store.
  * - Runtime state lives in the `feature_flags` table.
  * - `FEATURE_FLAGS` env var only seeds *defaults*: it creates missing global
  *   flags at startup and never overwrites a value toggled at runtime.
  * - Every reader (src/middleware/featureFlags.js, routes, services) goes
  *   through isFeatureEnabled()/getEffectiveFlagsForKey(), so a toggle made via
  *   /admin/feature-flags is visible to all readers within CACHE_TTL_MS.
+ * - Only the admin route (/admin/feature-flags) may write flags; all writes go
+ *   through setFlag()/deleteFlag()/override helpers in this module.
  */
 
 const Database = require('./database');
@@ -571,7 +574,57 @@ async function initializeFeatureFlagOverridesTable() {
   return initializeFeatureFlagsTable();
 }
 
+/**
+ * FeatureFlagService - consolidated service facade over the flag store.
+ *
+ * All callers (middleware, admin route, services) should depend on this
+ * object rather than reaching into individual functions, so that storage,
+ * caching and evaluation remain owned by a single module.
+ */
+const FeatureFlagService = {
+  // Constants
+  FLAG_SCOPES,
+  CACHE_TTL_MS,
+
+  // Initialization
+  initialize: initializeFeatureFlagsTable,
+  initializeFeatureFlagsTable,
+  initializeFeatureFlagOverridesTable,
+
+  // Evaluation
+  isFeatureEnabled,
+  getEffectiveFlagsForKey,
+  getDefaultEnvironment,
+  resolveFromScopes,
+
+  // Query
+  getFlagsByScope,
+  getAllFlags,
+  getFlag,
+
+  // Mutation (admin-only at the route layer)
+  setFlag,
+  deleteFlag,
+  loadFlagsFromEnv,
+
+  // Per-key overrides
+  getFlagOverrideForKey,
+  setFlagOverrideForKey,
+  clearFlagOverrideForKey,
+
+  // Cache management
+  refreshCache,
+  clearCache,
+  getCacheStats,
+
+  // Testing
+  clearAllFlags
+};
+
 module.exports = {
+  // Consolidated service (preferred entry point)
+  FeatureFlagService,
+
   // Constants
   FLAG_SCOPES,
   CACHE_TTL_MS,

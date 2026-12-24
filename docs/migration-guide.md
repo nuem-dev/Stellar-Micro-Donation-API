@@ -97,3 +97,59 @@ double-rollback check to confirm `down()` is idempotent. Run it with:
 ```bash
 npx jest tests/migration/up-down-reup-cycle.test.js
 ```
+
+## Error-handling migrations
+
+This section covers the error-handling schema changes that were previously
+documented separately in `docs/guides/migration-guide.md`. That file is now a
+pointer to this canonical guide; the content below is the single source of
+truth for error-handling migrations.
+
+### What changed
+
+Error-handling support is delivered through numbered migrations under
+`src/migrations/` (for example the error-tracking tables and indexes used by
+the error handler and its retry/backoff logic). They follow the same
+`up(db)` / `down(db)` contract described above and are applied by the same
+`npm run migrate` / `npm run migrate:rollback` commands — there is no
+separate error-handling migration command.
+
+### Applying the error-handling migrations
+
+```bash
+npm run migrate:status   # confirm the error-handling migrations are pending
+npm run migrate          # apply them in order
+```
+
+Because the migrations use `CREATE ... IF NOT EXISTS` and column checks, they
+are safe to run against a database that already has partial error-handling
+schema from an earlier release.
+
+### Rolling back the error-handling migrations
+
+```bash
+npm run migrate:rollback
+```
+
+Run it repeatedly to roll back each error-handling migration in reverse
+order. Each `down()` drops only the tables/indexes/columns its matching
+`up()` created, guarded with `IF EXISTS`, so a repeated rollback is a no-op.
+
+### Verifying error-handling migrations
+
+The error-handling migrations are covered by the same rollback cycle test as
+every other migration:
+
+```bash
+npx jest tests/migration/up-down-reup-cycle.test.js
+```
+
+If you are adding a new error-handling migration, follow the
+[Writing a down() Function](#writing-a-down-function) rules above and make
+sure `node scripts/check-migration-down.js` passes before opening a PR.
+
+### Related docs
+
+- `docs/migration-testing.md` — how migrations are tested.
+- `docs/guides/migration-guide.md` — pointer to this canonical guide.
+- `docs/README.md` — documentation index grouped by audience.

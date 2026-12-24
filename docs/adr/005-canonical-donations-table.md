@@ -1,4 +1,4 @@
-# ADR-005: Use `donations_store` as the canonical donation table
+# ADR-006: Use `donations_store` as the canonical donation table
 
 **Status:** Proposed  
 **Date:** 2026-10-19  

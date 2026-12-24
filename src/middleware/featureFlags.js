@@ -14,13 +14,17 @@ const { bestEffort } = require('../utils/bestEffort');
  * through /admin/feature-flags apply here within the store's cache TTL.
  */
 
-const featureFlagsUtil = require('../utils/featureFlags');
+const featureFlagService = require('../utils/featureFlags');
 const { ForbiddenError } = require('../utils/errors');
 const log = require('../utils/log');
 const AuditLogService = require('../services/AuditLogService');
 
 /**
- * Evaluate a flag for the current request via the shared flag store.
+ * Evaluate a flag for the current request via the consolidated FeatureFlagService.
+ *
+ * This middleware layer is intentionally stateless: it never caches flag
+ * values itself, so toggles written through the admin API are observed as
+ * soon as the service cache TTL expires.
  *
  * @param {import('express').Request} req
  * @param {string} flagName
@@ -30,9 +34,9 @@ const AuditLogService = require('../services/AuditLogService');
  * @returns {Promise<boolean>}
  */
 function evaluateForRequest(req, flagName, { environment, defaultValue = false } = {}) {
-  return featureFlagsUtil.isFeatureEnabled(flagName, {
+  return featureFlagService.isFeatureEnabled(flagName, {
     apiKeyId: req.apiKey?.id,
-    environment: environment || featureFlagsUtil.getDefaultEnvironment(),
+    environment: environment || featureFlagService.getDefaultEnvironment(),
     defaultValue
   });
 }
@@ -65,7 +69,7 @@ const checkFeatureFlag = (flagName, options = {}) => {
       }
 
       const apiKeyId = req.apiKey?.id;
-      const environment = options.environment || featureFlagsUtil.getDefaultEnvironment();
+      const environment = options.environment || featureFlagService.getDefaultEnvironment();
       const isEnabled = await evaluateForRequest(req, flagName, { environment, defaultValue });
 
       // Attach flag state to request for downstream use
@@ -139,10 +143,10 @@ const attachFeatureFlags = (options = {}) => {
   return async (req, res, next) => {
     try {
       const apiKeyId = req.apiKey?.id;
-      const environment = options.environment || featureFlagsUtil.getDefaultEnvironment();
+      const environment = options.environment || featureFlagService.getDefaultEnvironment();
 
       // One cached pass over all flags instead of one lookup per flag
-      req.flags = await featureFlagsUtil.getEffectiveFlagsForKey(apiKeyId, environment);
+      req.flags = await featureFlagService.getEffectiveFlagsForKey(apiKeyId, environment);
 
       log.debug('FEATURE_FLAGS', 'Flags attached to request', {
         flagCount: Object.keys(req.flags).length,
@@ -236,4 +240,6 @@ module.exports = {
   conditionalMiddleware,
   conditionalHandler,
   evaluateForRequest,
+  // Expose the owning service so callers have a single import surface.
+  featureFlagService,
 };

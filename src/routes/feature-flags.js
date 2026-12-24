@@ -17,7 +17,7 @@
 
 const express = require('express');
 const router = express.Router();
-const featureFlagsUtil = require('../utils/featureFlags');
+const featureFlagService = require('../services/featureFlagService');
 const requireApiKey = require('../middleware/apiKey');
 const log = require('../utils/log');
 const asyncHandler = require('../utils/asyncHandler');
@@ -39,7 +39,7 @@ router.get('/', requireApiKey, asyncHandler(async (req, res, next) => {
   try {
     // Get the current API key ID from middleware
     const apiKeyId = req.apiKey?.id;
-    const environment = req.query.environment || featureFlagsUtil.getDefaultEnvironment();
+    const environment = req.query.environment || featureFlagService.getDefaultEnvironment();
 
     if (!apiKeyId) {
       return res.status(401).json({
@@ -52,7 +52,7 @@ router.get('/', requireApiKey, asyncHandler(async (req, res, next) => {
     }
 
     // Get effective flags for this API key
-    const effectiveFlags = await featureFlagsUtil.getEffectiveFlagsForKey(
+    const effectiveFlags = await featureFlagService.getEffectiveFlagsForKey(
       apiKeyId,
       environment
     );
@@ -63,7 +63,7 @@ router.get('/', requireApiKey, asyncHandler(async (req, res, next) => {
       .map(([name, _]) => name);
 
     // Get cache statistics for debugging
-    const cacheStats = featureFlagsUtil.getCacheStats();
+    const cacheStats = featureFlagService.getCacheStats();
 
     log.debug('FEATURE_FLAGS_PUBLIC', 'Feature flags retrieved', {
       apiKeyId: apiKeyId.substring(0, 8) + '...',
@@ -121,7 +121,7 @@ router.get('/:flag', requireApiKey, asyncHandler(async (req, res, next) => {
   try {
     const { flag } = req.params;
     const apiKeyId = req.apiKey?.id;
-    const environment = req.query.environment || featureFlagsUtil.getDefaultEnvironment();
+    const environment = req.query.environment || featureFlagService.getDefaultEnvironment();
 
     if (!flag || typeof flag !== 'string' || flag.trim() === '') {
       return res.status(400).json({
@@ -144,14 +144,14 @@ router.get('/:flag', requireApiKey, asyncHandler(async (req, res, next) => {
     }
 
     // Check if the flag is enabled for this API key
-    const isEnabled = await featureFlagsUtil.isFeatureEnabled(flag, {
+    const isEnabled = await featureFlagService.isFeatureEnabled(flag, {
       apiKeyId,
       environment,
       defaultValue: false
     });
 
     // Get cache statistics for debugging
-    const cacheStats = featureFlagsUtil.getCacheStats();
+    const cacheStats = featureFlagService.getCacheStats();
 
     log.debug('FEATURE_FLAGS_PUBLIC', 'Flag checked', {
       flag,
