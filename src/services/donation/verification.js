@@ -25,6 +25,7 @@ const { buildOverpaymentRecord } = require('../../utils/overpaymentDetector');
 const WebhookService = require('../WebhookService');
 const Cache = require('../../utils/cache');
 const { readEnv } = require('../../config/env');
+const { toStroops } = require('../../utils/money');
 
 // Recipient account cache settings
 const RECIPIENT_ACCOUNT_CACHE_KEY_PREFIX = 'recipient_account:';
@@ -105,25 +106,35 @@ const methods = {
       const onChain = result.transaction;
 
       if (onChain) {
-        // Compare amount (tolerant of string/number and rounding to 7 decimals)
-        const onChainAmount = parseFloat(onChain.amount);
-        const donationAmount = parseFloat(donation.amount);
-        if (!isNaN(onChainAmount) && !isNaN(donationAmount)) {
-          const tolerance = readEnv('OVERPAYMENT_TOLERANCE_XLM');
-          if (onChainAmount < donationAmount - tolerance) {
+        // Compare XLM amounts exactly in stroops. The overpayment tolerance
+        // applies only to excess payments, never as an underpayment allowance.
+        let onChainAmount;
+        let donationAmount;
+        try {
+          onChainAmount = toStroops(onChain.amount);
+          donationAmount = toStroops(donation.amount);
+        } catch {
+          onChainAmount = null;
+          donationAmount = null;
+        }
+        if (onChainAmount !== null && donationAmount !== null) {
+          if (onChainAmount < donationAmount) {
             throw new ValidationError(
-              `Transaction amount mismatch: on-chain ${onChainAmount}, donation record ${donationAmount}`,
-              { donationId, onChainAmount, donationAmount },
+              `Transaction amount mismatch: on-chain ${onChain.amount}, donation record ${donation.amount}`,
+              { donationId, onChainAmount: onChain.amount, donationAmount: donation.amount },
               'VERIFICATION_FAILED'
             );
           }
-          if (onChainAmount > donationAmount + tolerance) {
-            const overpayment = buildOverpaymentRecord(onChainAmount, donationAmount, 0);
+          const tolerance = toStroops(readEnv('OVERPAYMENT_TOLERANCE_XLM'));
+          if (onChainAmount - donationAmount > tolerance) {
+            const onChainAmountXlm = Number(onChain.amount);
+            const donationAmountXlm = Number(donation.amount);
+            const overpayment = buildOverpaymentRecord(onChainAmountXlm, donationAmountXlm, 0);
             donation.overpaymentFlagged = true;
             donation.overpaymentDetails = overpayment;
             donation.overpaymentReturnStatus = donation.overpaymentReturnStatus || 'pending';
             Transaction.saveTransactions(Transaction.loadTransactions());
-            WebhookService.deliver('donation.overpayment_detected', { donationId, excessAmount: overpayment.excessAmount, receivedAmount: onChainAmount, donationAmount }).catch(bestEffort('src/services/donation/verification.js'));
+            WebhookService.deliver('donation.overpayment_detected', { donationId, excessAmount: overpayment.excessAmount, receivedAmount: onChainAmountXlm, donationAmount: donationAmountXlm }).catch(bestEffort('src/services/donation/verification.js'));
           }
         }
 

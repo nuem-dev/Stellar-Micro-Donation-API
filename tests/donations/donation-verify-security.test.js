@@ -22,6 +22,7 @@ describe('DonationService.verifyTransaction — cross-donation validation', () =
   let mockStellarService;
   let mockDonation;
   let mockOnChainTx;
+  const originalTolerance = process.env.OVERPAYMENT_TOLERANCE_XLM;
 
   beforeEach(() => {
     mockDonation = {
@@ -54,6 +55,14 @@ describe('DonationService.verifyTransaction — cross-donation validation', () =
     service.getDonationById = jest.fn().mockReturnValue(mockDonation);
   });
 
+  afterEach(() => {
+    if (originalTolerance === undefined) {
+      delete process.env.OVERPAYMENT_TOLERANCE_XLM;
+    } else {
+      process.env.OVERPAYMENT_TOLERANCE_XLM = originalTolerance;
+    }
+  });
+
   test('transactionHash is required', async () => {
     await expect(service.verifyTransaction(null, 'donation-1'))
       .rejects.toThrow('Transaction hash is required');
@@ -74,6 +83,16 @@ describe('DonationService.verifyTransaction — cross-donation validation', () =
 
   test('correct hash but wrong amount throws VERIFICATION_FAILED', async () => {
     mockOnChainTx.amount = '999'; // different from donation amount 10
+    await expect(service.verifyTransaction('hash-abc123', 'donation-1'))
+      .rejects.toMatchObject({
+        message: expect.stringContaining('amount mismatch'),
+        errorCode: 'VERIFICATION_FAILED',
+      });
+  });
+
+  test('rejects an underpayment even when it is within OVERPAYMENT_TOLERANCE_XLM', async () => {
+    process.env.OVERPAYMENT_TOLERANCE_XLM = '0.01';
+    mockOnChainTx.amount = '9.9999999';
     await expect(service.verifyTransaction('hash-abc123', 'donation-1'))
       .rejects.toMatchObject({
         message: expect.stringContaining('amount mismatch'),
