@@ -26,6 +26,11 @@ RUN node scripts/generate-changelog.js --json
 # Pinned digest ensures reproducible production image across builds
 FROM node:24-alpine@sha256:44fce696f38ba8c987c4db89954051000bbd05ffd8d8659ba15ed4a8602e937f
 
+# Build metadata baked into the image so /health can report the running
+# version and commit (#2257). Passed by CI from package.json and git SHA.
+ARG APP_VERSION=0.0.0-dev
+ARG GIT_COMMIT=unknown
+
 WORKDIR /app
 
 # Create dedicated non-root user (UID 1001) for least privilege
@@ -44,6 +49,10 @@ VOLUME ["/data", "/tmp"]
 
 # All writable state (database, backups, exports, abuse data) lives under DATA_DIR (#2209)
 ENV DATA_DIR=/data
+
+# Expose build metadata to the application for /health reporting (#2257)
+ENV APP_VERSION=${APP_VERSION} \
+    GIT_COMMIT=${GIT_COMMIT}
 
 # Switch to non-root user before running application
 USER appuser

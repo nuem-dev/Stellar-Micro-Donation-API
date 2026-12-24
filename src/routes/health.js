@@ -15,6 +15,10 @@ const state = require('../bootstrap/state');
 const { getStellarMode } = require('../config/stellarMode');
 const stellarConfig = require('../config/stellar');
 const { getStoreStatus } = require('../models/transaction');
+const pkg = require('../../package.json');
+
+const APP_VERSION = process.env.APP_VERSION || pkg.version || 'unknown';
+const GIT_COMMIT = process.env.GIT_COMMIT || 'unknown';
 
 /**
  * Build the health handlers for the given services.
@@ -42,10 +46,14 @@ function createHealthHandlers(services = {}) {
 
       // #2118: anonymous callers only get status and per-dependency status.
       if (!isAdmin) {
-        return res.status(result.status === 'healthy' ? 200 : 503)
-          .json(HealthCheckService.toPublicHealth(result));
+        const publicHealth = HealthCheckService.toPublicHealth(result);
+        publicHealth.version = APP_VERSION;
+        publicHealth.commit = GIT_COMMIT;
+        return res.status(result.status === 'healthy' ? 200 : 503).json(publicHealth);
       }
 
+      result.version = APP_VERSION;
+      result.commit = GIT_COMMIT;
       result.stellarMode = getStellarMode();
       result.stellarEnvironment = stellarConfig.environment || 'testnet';
       result.stellarNetwork = stellarConfig.network || 'testnet';
@@ -62,6 +70,8 @@ function createHealthHandlers(services = {}) {
       return res.status(503).json({
         success: false,
         status: 'unhealthy',
+        version: APP_VERSION,
+        commit: GIT_COMMIT,
         error: { code: 'HEALTH_CHECK_ERROR', message: 'Health check failed' },
       });
     }

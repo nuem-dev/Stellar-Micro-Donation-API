@@ -9,6 +9,11 @@
  *   npm run changelog              # print unreleased entries to stdout
  *   npm run changelog -- --write  # prepend entries to CHANGELOG.md and
  *                                 # regenerate the machine-readable JSON
+ *   npm run changelog -- --write --version 1.1.0
+ *                                 # same, but write a dated
+ *                                 # "## [1.1.0] - YYYY-MM-DD" section (used
+ *                                 # by the release workflow so the changelog
+ *                                 # matches the git tag)
  *   npm run changelog:json        # only (re)generate the machine-readable
  *                                 # JSON from CHANGELOG.md (no git needed;
  *                                 # run at build time, see Dockerfile)
@@ -166,9 +171,9 @@ function writeStructuredChangelog(filePath, data) {
   fs.renameSync(tmp, filePath);
 }
 
-function buildSection(commits, fromTag, toRef = 'HEAD') {
+function buildSection(commits, fromTag, toRef = 'HEAD', explicitVersion = null) {
   const today = new Date().toISOString().slice(0, 10);
-  const version = toRef === 'HEAD' ? 'Unreleased' : toRef;
+  const version = explicitVersion || (toRef === 'HEAD' ? 'Unreleased' : toRef);
   const compareUrl = fromTag
     ? `${REPO_URL}/compare/${fromTag}...${toRef === 'HEAD' ? 'HEAD' : toRef}`
     : `${REPO_URL}/commits/${toRef === 'HEAD' ? 'HEAD' : toRef}`;
@@ -241,6 +246,23 @@ function main() {
   const args = process.argv.slice(2);
   const shouldWrite = args.includes('--write');
 
+  // Optional explicit version, e.g. `--version 1.1.0` or `--version=1.1.0`.
+  let explicitVersion = null;
+  const versionFlagIdx = args.findIndex(a => a === '--version' || a.startsWith('--version='));
+  if (versionFlagIdx !== -1) {
+    const flag = args[versionFlagIdx];
+    const raw = flag.startsWith('--version=') ? flag.slice('--version='.length) : args[versionFlagIdx + 1];
+    if (!raw || raw.startsWith('--')) {
+      console.error('Error: --version requires a value (e.g. --version 1.1.0).');
+      process.exit(1);
+    }
+    explicitVersion = raw.replace(/^v/, '').trim();
+    if (!/^\d+\.\d+\.\d+/.test(explicitVersion)) {
+      console.error(`Error: invalid version "${raw}". Expected semver (e.g. 1.1.0).`);
+      process.exit(1);
+    }
+  }
+
   if (args.includes('--json')) {
     const count = generateJsonFromMarkdown();
     console.log(`${path.relative(process.cwd(), CHANGELOG_JSON_PATH)} written with ${count} entrie(s).`);
@@ -255,7 +277,7 @@ function main() {
     return;
   }
 
-  const section = buildSection(commits, lastTag);
+  const section = buildSection(commits, lastTag, 'HEAD', explicitVersion);
 
   if (shouldWrite) {
     // ── Write human-readable CHANGELOG.md ──────────────────────────────────
@@ -279,8 +301,9 @@ function main() {
 
     // ── Write machine-readable changelog JSON ──────────────────────────────
     const timestamp = new Date().toISOString();
+    const entryVersion = explicitVersion || 'Unreleased';
     const newEntries = commits
-      .map(raw => buildChangeEntry(raw, 'Unreleased', timestamp))
+      .map(raw => buildChangeEntry(raw, entryVersion, timestamp))
       .filter(Boolean);
     const count = generateJsonFromMarkdown(newEntries);
     console.log(`${path.relative(process.cwd(), CHANGELOG_JSON_PATH)} updated with ${count} structured entrie(s).`);

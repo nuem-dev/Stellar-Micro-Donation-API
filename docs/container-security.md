@@ -367,6 +367,92 @@ Verify:
 3. No extra spaces or formatting issues
 4. File is committed and pushed
 
+## Verifying Release Images (SBOM, Signature & Provenance)
+
+Release images published by CI carry three verifiable artifacts:
+
+1. **CycloneDX SBOM** — a complete inventory of OS packages and npm dependencies
+2. **Keyless cosign signature** — proves the image was signed by this repository's GitHub Actions workflow via OIDC (no long-lived private key)
+3. **SLSA build provenance attestation** — proves the image was built by this repository's CI from a specific commit
+
+### Prerequisites
+
+```bash
+# Install cosign (signature + attestation verification)
+brew install sigstore/tap/cosign          # macOS
+# or: https://docs.sigstore.dev/cosign/system_config/installation/
+
+# Install slsa-verifier (optional, for SLSA provenance verification)
+go install github.com/slsa-framework/slsa-verifier/v2/cli/slsa-verifier@latest
+```
+
+Set the image reference you want to verify:
+
+```bash
+export IMAGE="ghcr.io/<owner>/<repo>:<tag>"
+export IMAGE_DIGEST="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')"
+```
+
+### 1. Download and Inspect the CycloneDX SBOM
+
+The SBOM is attached to the image as an OCI attestation (and uploaded as a workflow artifact):
+
+```bash
+# Download the attached SBOM attestation
+cosign download attestation \
+  --predicate-type https://cyclonedx.org/bom \
+  "$IMAGE" | jq -r '.payload' | base64 -d | jq '.predicate' > sbom.cdx.json
+
+# Inspect the component inventory
+jq '.components | length' sbom.cdx.json
+jq -r '.components[] | "\(.name)@\(.version) (\(.type))"' sbom.cdx.json | head -20
+```
+
+Expected output: a valid CycloneDX JSON document (`"bomFormat": "CycloneDX"`) listing the base image OS packages and all production npm dependencies. You can also scan it with Trivy:
+
+```bash
+trivy sbom sbom.cdx.json
+```
+
+### 2. Verify the Keyless cosign Signature
+
+```bash
+cosign verify \
+  --certificate-identity-regexp "^https://github.com/<owner>/<repo>/.github/workflows/.*@refs/tags/.*$" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  "$IMAGE"
+```
+
+Expected output: one or more `Verification for <image> --` blocks containing the certificate subject (the workflow identity), the OIDC issuer (`https://token.actions.githubusercontent.com`), and the Rekor transparency log entry. A non-zero exit code means the image was **not** signed by this repository's CI and must not be deployed.
+
+### 3. Verify SLSA Build Provenance
+
+```bash
+# Using cosign
+cosign verify-attestation \
+  --type slsaprovenance \
+  --certificate-identity-regexp "^https://github.com/<owner>/<repo>/.github/workflows/.*@refs/tags/.*$" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  "$IMAGE"
+
+# Or using slsa-verifier (stricter: pins source repo and tag)
+slsa-verifier verify-image "$IMAGE@$IMAGE_DIGEST" \
+  --source-uri "github.com/<owner>/<repo>" \
+  --source-tag "<tag>"
+```
+
+Expected output: `Verification succeeded` (slsa-verifier) or a JSON attestation payload whose `predicate.buildDefinition.externalParameters.workflow` points to this repository's release workflow and whose `resolvedDependencies` reference the tagged commit.
+
+### Verification Summary
+
+| Check | Command | Passes when |
+|-------|---------|-------------|
+| SBOM present | `cosign download attestation --predicate-type https://cyclonedx.org/bom` | Valid CycloneDX JSON returned |
+| Signature valid | `cosign verify` | Certificate identity matches this repo's workflow and OIDC issuer is GitHub |
+| Provenance valid | `cosign verify-attestation --type slsaprovenance` / `slsa-verifier` | Build originated from this repo at the expected tag/commit |
+
+> **Note:** Signatures and attestations are attached to the image **digest**, not the tag. Always verify by digest (`$IMAGE@$IMAGE_DIGEST`) in production to prevent tag-mutation attacks.
+
 ## Related Documentation
 
 - Dockerfile Security Best Practices (if exists)

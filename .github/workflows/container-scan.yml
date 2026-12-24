@@ -25,6 +25,8 @@ permissions:
   security-events: write
   issues: write
   pull-requests: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-and-scan:
@@ -37,6 +39,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build Docker image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -66,6 +69,47 @@ jobs:
           done
           echo 'Production container did not become ready within 60 seconds.' >&2
           exit 1
+      - name: Generate CycloneDX SBOM with Syft
+        uses: anchore/sbom-action@e11c554f704a0b820cbf8c51673f6945e081f38d # v0.20.0
+        with:
+          image: stellar-micro-donation-api:${{ github.sha }}
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+          artifact-name: sbom-cyclonedx-${{ github.sha }}
+          upload-artifact: true
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@d58896d6a1865668819e1d91763c7751a165e159 # v3.9.2
+
+      - name: Sign container image keylessly (GitHub OIDC)
+        if: github.event_name != 'pull_request'
+        env:
+          COSIGN_EXPERIMENTAL: '1'
+        run: |
+          cosign sign --yes \
+            --annotations "repo=${{ github.repository }}" \
+            --annotations "workflow=${{ github.workflow }}" \
+            --annotations "sha=${{ github.sha }}" \
+            --annotations "run_id=${{ github.run_id }}" \
+            stellar-micro-donation-api:${{ github.sha }}
+
+      - name: Attest SBOM for container image
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v3
+        with:
+          subject-name: stellar-micro-donation-api
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom.cdx.json
+          push-to-registry: false
+
+      - name: Generate SLSA build provenance attestation
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-name: stellar-micro-donation-api
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
+
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -121,6 +165,7 @@ jobs:
             trivy-report.txt
             trivy-results.json
             trivy-results.sarif
+            sbom.cdx.json
           retention-days: 90
 
       - name: Check Trivy results and fail on critical/high vulnerabilities

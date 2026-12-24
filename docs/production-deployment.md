@@ -420,6 +420,59 @@ volumeMounts:
     readOnly: true
 ```
 
+### Kubernetes Node Maintenance
+
+The Kubernetes manifests under `deploy/kubernetes/` run a **single replica**
+(`replicas: 1` in `deployment.yaml`). The `PodDisruptionBudget` therefore uses
+`maxUnavailable: 1` rather than `minAvailable: 1`: with one replica,
+`minAvailable: 1` would make the eviction API refuse every eviction, so
+`kubectl drain` would hang indefinitely and block node upgrades, cluster
+autoscaler scale-down and routine maintenance.
+
+With `maxUnavailable: 1`:
+
+- `kubectl drain <node> --ignore-daemonsets --delete-emptydir-data` succeeds and
+  the pod is evicted and rescheduled on another node.
+- **A short outage is expected** while the pod is being rescheduled (typically a
+  few seconds to tens of seconds, bounded by the readiness probe and image pull
+  time). Plan node maintenance accordingly and avoid draining during peak
+  traffic.
+- The application still gets its graceful-shutdown budget (`SHUTDOWN_TIMEOUT_MS`,
+  default 30 seconds) before termination, so in-flight requests can complete.
+
+Only switch the PDB to `minAvailable: 1` if you also raise the Deployment to
+`replicas >= 2`; the two settings must always be changed together. With two or
+more replicas, `minAvailable: 1` keeps at least one pod serving during a drain
+and removes the expected outage.
+
+#### Verifying the deployed image
+
+Deployed manifests reference the application image by immutable digest (for
+example `ghcr.io/<org>/stellar-micro-donation-api@sha256:...`), not a mutable
+tag. To confirm what is actually running:
+
+```bash
+# Digest recorded in the running pod spec
+kubectl get pod -l app=stellar-micro-donation-api \
+  -o jsonpath='{.items[*].status.containerStatuses[*].imageID}'
+
+# Digest in the Deployment template
+kubectl get deployment stellar-micro-donation-api \
+  -o jsonpath='{.spec.template.spec.containers[0].image}'
+```
+
+#### Verifying the running version
+
+`GET /health` reports the deployed version and git commit:
+
+```bash
+curl -s http://localhost:3000/health | jq '{version, commit}'
+```
+
+Compare the reported `commit` with the digest above (or with the release tag
+that produced it) to confirm the expected build is live. The same fields are
+useful in smoke tests and post-rollout checks.
+
 ### Using Environment Variable Files
 
 For simpler setups, use `.env.prod`:

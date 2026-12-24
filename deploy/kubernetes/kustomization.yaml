@@ -5,3 +5,16 @@ resources:
   - deployment.yaml
   - service.yaml
   - pdb.yaml
+
+# The image digest below is rewritten automatically by the release workflow
+# (.github/workflows/release.yml) on each tagged release. Do not edit by hand:
+# the deployed manifest must reference an immutable digest so that the exact
+# running code is auditable and rollbacks are reproducible.
+images:
+  - name: stellar-micro-donation-api
+    newName: ghcr.io/stellar-micro-donation/stellar-micro-donation-api
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newTag: 1.0.0
+</｜｜DSML｜｜ parameter>
+</｜｜DSML｜｜ invoke>
+</｜｜DSML｜｜ calls>

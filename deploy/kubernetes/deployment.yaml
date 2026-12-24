@@ -7,6 +7,10 @@ metadata:
     app.kubernetes.io/component: api
 spec:
   serviceName: stellar-micro-donation-api
+  # Single-replica topology: the PDB uses maxUnavailable: 1 so node drains
+  # can evict the pod. A short outage during node maintenance is expected.
+  # If multi-replica support is added, raise this to >= 2 and switch the PDB
+  # to minAvailable: 1.
   replicas: 1
   selector:
     matchLabels:
@@ -27,12 +31,21 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: stellar-micro-donation-api:1.0.0
+          # Placeholder registry-qualified reference. The kustomize overlay
+          # overrides this with an immutable digest (images.newName /
+          # images.digest) published on release with semver and git SHA tags.
+          image: ghcr.io/OWNER/stellar-micro-donation-api:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 3000
               protocol: TCP
+          env:
+            # Exposed by /health so the running version is visible.
+            - name: APP_VERSION
+              value: "1.0.0"
+            - name: GIT_COMMIT
+              value: "unknown"
           envFrom:
             - secretRef:
                 name: stellar-micro-donation-api-secrets
