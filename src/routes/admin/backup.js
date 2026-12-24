@@ -164,6 +164,8 @@ const { PERMISSIONS } = require('../../utils/permissions');
 const BackupService = require('../../services/BackupService');
 const requestCounter = require('../../utils/requestCounter');
 const asyncHandler = require('../../utils/asyncHandler');
+const { requireApproval, registerExecutor } = require('../../middleware/approval');
+const AuditLogService = require('../../services/AuditLogService');
 
 const router = express.Router();
 const backupService = new BackupService();
@@ -308,12 +310,71 @@ router.post('/restore/:backupId/confirm', requireAdmin, asyncHandler(async (req,
 }));
 
 /**
+ * Executor for the 'backup_restore' four-eyes action.
+ * Performs the actual restore once a second admin has approved the pending action.
+ */
+registerExecutor('backup_restore', async (payload) => {
+  const { backupId, confirmationToken } = payload || {};
+
+  if (!backupService.resolveBackupPath(backupId)) {
+    const err = new Error('Invalid backupId');
+    err.status = 400;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
+  }
+
+  if (!confirmationToken) {
+    const err = new Error(
+      'confirmationToken is required. Call POST /admin/backups/restore/:backupId/confirm first.'
+    );
+    err.status = 400;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
+  }
+
+  // Validate the confirmation token
+  if (!verifyConfirmToken(backupId, confirmationToken)) {
+    const err = new Error('Confirmation token is invalid or has expired');
+    err.status = 400;
+    err.code = 'INVALID_CONFIRMATION_TOKEN';
+    throw err;
+  }
+
+  // Block restore if there are other in-flight requests (> 1 to exclude this request itself)
+  if (requestCounter.getCount() > 1) {
+    const err = new Error(
+      'Cannot restore while there are active in-flight requests. Retry when the server is idle.'
+    );
+    err.status = 409;
+    err.code = 'RESTORE_BLOCKED';
+    throw err;
+  }
+
+  try {
+    const result = await backupService.restore(backupId);
+    await AuditLogService.log({
+      action: 'backup_restore_executed',
+      actor: payload.approvedBy || payload.requestedBy || 'system',
+      details: { backupId, pendingActionId: payload.pendingActionId },
+    });
+    return result;
+  } catch (err) {
+    if (err.message && err.message.includes('not found')) {
+      err.status = 404;
+      err.code = 'NOT_FOUND';
+    }
+    throw err;
+  }
+});
+
+/**
  * POST /admin/backups/restore/:backupId
  * Restore the database from a specific backup.
  * Requires { confirmationToken } in the request body.
+ * Requires a second admin's approval (four-eyes) before executing.
  * Returns HTTP 409 if there are active in-flight requests (excluding this one).
  */
-router.post('/restore/:backupId', requireAdmin, asyncHandler(async (req, res) => {
+router.post('/restore/:backupId', requireAdmin, requireApproval('backup_restore'), asyncHandler(async (req, res) => {
   const { backupId } = req.params;
   const { confirmationToken } = req.body || {};
 
@@ -348,6 +409,8 @@ router.post('/restore/:backupId', requireAdmin, asyncHandler(async (req, res) =>
     });
   }
 
+  // The approval middleware has already created a pending action and returned
+  // a 202 response; this handler is only reached when approval is not required.
   try {
     const result = await backupService.restore(backupId);
     return res.json({ success: true, data: result });

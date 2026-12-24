@@ -51,7 +51,9 @@ const AUDIT_CATEGORY = {
   CONFIGURATION: 'CONFIGURATION',
   RATE_LIMITING: 'RATE_LIMITING',
   ABUSE_DETECTION: 'ABUSE_DETECTION',
-  DATA_ACCESS: 'DATA_ACCESS'
+  DATA_ACCESS: 'DATA_ACCESS',
+  ADMIN: 'ADMIN',
+  SYSTEM: 'SYSTEM'
 };
 
 /**
@@ -125,7 +127,28 @@ const AUDIT_ACTION = {
   // Webhook TLS Security
   WEBHOOK_TLS_SKIP_VERIFY_BLOCKED: 'WEBHOOK_TLS_SKIP_VERIFY_BLOCKED',
   WEBHOOK_TLS_SKIP_VERIFY_BYPASS: 'WEBHOOK_TLS_SKIP_VERIFY_BYPASS',
+
+  // Four-eyes approval flow (issue #2284)
+  PENDING_ACTION_CREATED: 'PENDING_ACTION_CREATED',
+  PENDING_ACTION_APPROVED: 'PENDING_ACTION_APPROVED',
+  PENDING_ACTION_REJECTED: 'PENDING_ACTION_REJECTED',
+  PENDING_ACTION_EXPIRED: 'PENDING_ACTION_EXPIRED',
+  PENDING_ACTION_EXECUTED: 'PENDING_ACTION_EXECUTED',
+  PENDING_ACTION_EXECUTION_FAILED: 'PENDING_ACTION_EXECUTION_FAILED',
 };
+
+/**
+ * Actions belonging to the four-eyes approval flow. These are always logged
+ * under the ADMIN category and carry requester/approver identifiers in details.
+ */
+const FOUR_EYES_ACTIONS = new Set([
+  AUDIT_ACTION.PENDING_ACTION_CREATED,
+  AUDIT_ACTION.PENDING_ACTION_APPROVED,
+  AUDIT_ACTION.PENDING_ACTION_REJECTED,
+  AUDIT_ACTION.PENDING_ACTION_EXPIRED,
+  AUDIT_ACTION.PENDING_ACTION_EXECUTED,
+  AUDIT_ACTION.PENDING_ACTION_EXECUTION_FAILED,
+]);
 
 let tableInitialized = false;
 let tableInitPromise = null;
@@ -338,6 +361,15 @@ class AuditLogService {
     reason = null
   }) {
     try {
+      // Four-eyes approval actions are always recorded under the ADMIN category
+      // and must carry requester/approver identifiers in their details.
+      if (FOUR_EYES_ACTIONS.has(action)) {
+        category = category || AUDIT_CATEGORY.ADMIN;
+        details = details || {};
+        if (details.requesterId === undefined) details.requesterId = null;
+        if (details.approverId === undefined) details.approverId = null;
+      }
+
       // Validate required fields
       if (!category || !action || !severity || !result) {
         throw new Error('Missing required audit log fields');
@@ -765,6 +797,7 @@ class AuditLogService {
 AuditLogService.SEVERITY = AUDIT_SEVERITY;
 AuditLogService.CATEGORY = AUDIT_CATEGORY;
 AuditLogService.ACTION = AUDIT_ACTION;
+AuditLogService.FOUR_EYES_ACTIONS = FOUR_EYES_ACTIONS;
 AuditLogService.metrics = auditLogMetrics;
 
 module.exports = AuditLogService;

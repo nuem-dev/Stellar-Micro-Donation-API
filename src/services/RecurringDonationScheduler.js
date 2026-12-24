@@ -239,10 +239,28 @@ class RecurringDonationScheduler {
 
   /**
    * Run one tick: execute all due schedules, then housekeeping jobs.
+   * Paused schedules are skipped by the tick's due-schedule query.
    * @returns {Promise<void>}
    */
   async processSchedules() {
     return runTick(this);
+  }
+
+  /**
+   * Whether a schedule is currently paused and must not be executed.
+   * Accepts either a `status` string ('paused') or a boolean `paused` flag.
+   * @param {Object} schedule
+   * @returns {boolean}
+   */
+  static isSchedulePaused(schedule) {
+    if (!schedule) return false;
+    if (typeof schedule.status === 'string' && schedule.status.toLowerCase() === 'paused') return true;
+    return schedule.paused === true || schedule.paused === 1;
+  }
+
+  /** @param {Object} schedule @returns {boolean} */
+  isSchedulePaused(schedule) {
+    return RecurringDonationScheduler.isSchedulePaused(schedule);
   }
 
   /**
@@ -251,6 +269,10 @@ class RecurringDonationScheduler {
    * @returns {Promise<void>}
    */
   async executeScheduleWithRetry(schedule) {
+    if (this.isSchedulePaused(schedule)) {
+      log.info(LOG_TAG, 'Skipping paused recurring donation schedule', { scheduleId: schedule && schedule.id });
+      return;
+    }
     return executor.executeWithRetry(this, schedule);
   }
 
@@ -261,6 +283,10 @@ class RecurringDonationScheduler {
    * @throws {Error} on Stellar or DB failure (triggers retry)
    */
   async executeSchedule(schedule) {
+    if (this.isSchedulePaused(schedule)) {
+      log.info(LOG_TAG, 'Skipping paused recurring donation schedule', { scheduleId: schedule && schedule.id });
+      return;
+    }
     return executor.executeOnce(this, schedule);
   }
 

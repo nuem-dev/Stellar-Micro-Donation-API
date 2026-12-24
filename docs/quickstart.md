@@ -75,6 +75,24 @@ npm run migrate
 
 Both commands are idempotent — safe to re-run.
 
+### Optional: Seed Demo Data
+
+To populate a fresh database with realistic demo data (wallets, donations across currencies and dates, campaigns with milestones, recurring schedules, and API keys with different roles), run:
+
+```bash
+npm run seed
+```
+
+Seeding requires `MOCK_STELLAR=true` in your `.env` — it will refuse to run against a real Stellar network. It is intended for **local development only** and should never be run against production data.
+
+The volume of generated data is configurable for performance testing:
+
+```bash
+npm run seed -- --donations 100000
+```
+
+Other supported flags include `--wallets`, `--campaigns`, `--schedules`, and `--api-keys` (run `npm run seed -- --help` for the full list).
+
 ---
 
 ## 5. Start the Server

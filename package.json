@@ -16,6 +16,7 @@
     "predeploy:check": "node src/utils/startupChecks.js && node scripts/validate-env.js",
     "check": "node src/utils/startupChecks.js",
     "init-db": "node src/scripts/initDB.js",
+    "seed": "node src/scripts/seed.js",
     "migrate": "node src/scripts/migrate.js",
     "migrate:rollback": "node src/scripts/migrate-rollback.js",
     "migrate:status": "node src/scripts/migrate-status.js",
@@ -86,7 +87,8 @@
     "check:prometheus-rules": "node scripts/check-prometheus-rules.js",
     "boot-guard": "node scripts/boot-guard.js",
     "verify": "node scripts/verify.js",
-    "test:ci": "npm run check:isolation && jest --ci --maxWorkers=2"
+    "test:kek-rotation": "jest tests/integration/kekRotation.test.js --runInBand",
+    "test:ci": "npm run check:isolation && npm run test:kek-rotation && jest --ci --maxWorkers=2"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.9.0",

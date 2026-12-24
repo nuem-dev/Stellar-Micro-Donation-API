@@ -32,21 +32,34 @@ const memoKeyManager = require('../utils/memoKeyManager');
 const MemoEncryptionService = require('../services/MemoEncryptionService');
 const Transaction = require('../models/transaction');
 
-const DRY_RUN = process.env.DRY_RUN === 'true';
-
-function loadRecipientSecrets() {
-  if (!process.env.RECIPIENT_SECRETS) return {};
+function loadRecipientSecrets(env = process.env) {
+  if (!env.RECIPIENT_SECRETS) return {};
   try {
-    return JSON.parse(process.env.RECIPIENT_SECRETS);
+    return JSON.parse(env.RECIPIENT_SECRETS);
   } catch (err) {
     console.error('Failed to parse RECIPIENT_SECRETS env var:', err.message);
     return {};
   }
 }
 
-async function main() {
+/**
+ * Run the memo re-encryption migration.
+ *
+ * @param {object} [options]
+ * @param {object} [options.env] - Environment overrides (DB_PATH, MEMO_KEYS_DIR,
+ *   RECIPIENT_SECRETS, DRY_RUN). Defaults to process.env.
+ * @returns {Promise<{succeeded: number, failed: number, skipped: number, alreadyCurrent: number}>}
+ */
+async function main(options = {}) {
+  const env = options.env || process.env;
+  const dryRun = env.DRY_RUN === 'true';
+
+  // Apply env overrides so the script can be pointed at a temp database/key store
+  if (env.DB_PATH) process.env.DB_PATH = env.DB_PATH;
+  if (env.MEMO_KEYS_DIR) process.env.MEMO_KEYS_DIR = env.MEMO_KEYS_DIR;
+
   console.log('=== Memo Re-encryption Migration ===');
-  console.log(`Mode: ${DRY_RUN ? 'DRY RUN (no writes)' : 'LIVE'}`);
+  console.log(`Mode: ${dryRun ? 'DRY RUN (no writes)' : 'LIVE'}`);
 
   const activeVersion = memoKeyManager.getActiveKeyVersion();
   const allVersions = memoKeyManager.getAllKeyVersions();
@@ -56,7 +69,7 @@ async function main() {
   // Load from in-memory store (seeded from SQLite on startup)
   await Transaction._reloadFromDb();
   const transactions = Transaction.getAll({ includeDeleted: true });
-  const recipientSecrets = loadRecipientSecrets();
+  const recipientSecrets = loadRecipientSecrets(env);
 
   const toReencrypt = [];
   const skipped = [];
@@ -98,7 +111,12 @@ async function main() {
 
   if (toReencrypt.length === 0) {
     console.log('\nNothing to re-encrypt. All memos are at the current key version.');
-    return;
+    return {
+      succeeded: 0,
+      failed: 0,
+      skipped: skipped.length,
+      alreadyCurrent: alreadyCurrent.length,
+    };
   }
 
   let succeeded = 0;
@@ -121,7 +139,7 @@ async function main() {
       const { memoEnvelope: newVersionedMemo, encryptionMetadata } =
         MemoEncryptionService.encryptMemoForRecipient(plaintext, tx.recipient);
 
-      if (!DRY_RUN) {
+      if (!dryRun) {
         // Update via model so the change is persisted to SQLite
         const Database = require('../utils/database');
         await Database.run(
@@ -147,11 +165,24 @@ async function main() {
   console.log(`\nResult: ${succeeded} succeeded, ${failed} failed`);
 
   if (failed > 0) {
-    process.exit(1);
+    const err = new Error(`Memo re-encryption failed for ${failed} transaction(s)`);
+    err.code = 'REENCRYPT_FAILED';
+    throw err;
   }
+
+  return {
+    succeeded,
+    failed,
+    skipped: skipped.length,
+    alreadyCurrent: alreadyCurrent.length,
+  };
 }
 
-main().catch(err => {
-  console.error('Migration failed:', err.message);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    console.error('Migration failed:', err.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { main, loadRecipientSecrets };

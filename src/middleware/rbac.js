@@ -26,6 +26,7 @@ const log = require('../utils/log');
 const { getLegacyKeySunsetDate, isLegacyKeyDisabled } = require('../utils/legacyApiKeySunset');
 const { recordLegacyKeyUsage, recordAuthValidationError } = require('../utils/metrics');
 const { allowAuditEvent } = require('../utils/authAuditThrottle');
+const PendingAdminActionService = require('../services/PendingAdminActionService');
 
 const LEGACY_AUDIT_WINDOW_MS = 60 * 60 * 1000;
 // Hint for clients when API key validation is temporarily unavailable (issue #1940)
@@ -597,6 +598,71 @@ const requireTier = (minTier) => {
   };
 };
 
+/**
+ * Four-Eyes Approval Gate Middleware Factory
+ * Intent: For operations configured to require a second approver, intercept the
+ * request and record a pending admin action instead of executing it immediately.
+ * Flow:
+ * 1. Determine whether the operation requires approval (configurable list).
+ * 2. If not required, pass control to next().
+ * 3. If required, create a pending action capturing method/path/body/params and
+ *    respond with HTTP 202 including the pending action id and expiry.
+ */
+const requireApproval = (operation) => {
+  return async (req, res, next) => {
+    try {
+      if (!PendingAdminActionService.requiresApproval(operation)) {
+        return next();
+      }
+
+      const requesterId = (req.apiKey && req.apiKey.id) || req.user?.id || 'unknown';
+      const pending = await PendingAdminActionService.createPendingAction({
+        operation,
+        requesterId,
+        requestMethod: req.method,
+        requestPath: req.originalUrl || req.path,
+        requestBody: req.body,
+        requestParams: req.params,
+        requestId: req.id,
+        ipAddress: req.ip,
+      });
+
+      return res.status(202).json({
+        success: true,
+        pendingActionId: pending.id,
+        expiresAt: pending.expiresAt,
+        message: 'This operation requires approval by a second admin.',
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+};
+
+/**
+ * Different-Approver Helper
+ * Intent: Verify that the admin approving a pending action is not the same admin
+ * who requested it, and that the approver holds admin permission.
+ * Throws ForbiddenError on self-approval or insufficient permission.
+ */
+const requireDifferentApprover = (pendingAction, approver) => {
+  if (!approver) {
+    throw new UnauthorizedError('Authentication required');
+  }
+
+  const approverRole = (approver.apiKey && approver.apiKey.role) || approver.role || 'guest';
+  if (approverRole !== 'admin' || !hasPermission(approverRole, 'admin')) {
+    throw new ForbiddenError('Admin permission required to approve this action');
+  }
+
+  const approverId = (approver.apiKey && approver.apiKey.id) || approver.id;
+  if (!approverId || approverId === pendingAction.requesterId) {
+    throw new ForbiddenError('Self-approval is not permitted; a different admin must approve');
+  }
+
+  return true;
+};
+
 module.exports = {
   checkPermission,
   checkAnyPermission,
@@ -604,4 +670,6 @@ module.exports = {
   requireAdmin,
   attachUserRole,
   requireTier,
+  requireApproval,
+  requireDifferentApprover,
 };

@@ -364,6 +364,34 @@ function reencryptMemo(memoRecord, decryptFn, encryptFn) {
 }
 
 /**
+ * Verify that a versioned ciphertext decrypts successfully with the given key version.
+ * Throws if the key version is unknown, the ciphertext is malformed, or decryption fails.
+ *
+ * @param {string} versionedCiphertext - Ciphertext in "v<version>:<base64>" format
+ * @param {number} keyVersion - Key version expected to decrypt the ciphertext
+ * @param {Function} decryptFn - Decryption function: (ciphertext, keyVersion) => plaintext
+ * @returns {string} The decrypted plaintext
+ * @throws {Error} if the key version is unknown or decryption fails
+ */
+function verifyDecryptionWithKeyVersion(versionedCiphertext, keyVersion, decryptFn) {
+  if (typeof decryptFn !== 'function') {
+    throw new Error('decryptFn must be a function');
+  }
+
+  // Ensure the key version exists (throws if not found)
+  getKeyMaterial(keyVersion);
+
+  const { keyVersion: embeddedVersion } = deserializeVersionedCiphertext(versionedCiphertext);
+  if (embeddedVersion !== keyVersion) {
+    throw new Error(
+      `Ciphertext key version (${embeddedVersion}) does not match expected key version (${keyVersion})`
+    );
+  }
+
+  return decryptFn(versionedCiphertext, keyVersion);
+}
+
+/**
  * Export key versions for offsite backup or audit.
  * WARNING: This includes unencrypted key material. Exercise extreme caution.
  *
@@ -412,6 +440,7 @@ module.exports = {
   serializeVersionedCiphertext,
   deserializeVersionedCiphertext,
   reencryptMemo,
+  verifyDecryptionWithKeyVersion,
 
   // Export and testing
   exportKeyVersions,

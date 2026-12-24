@@ -22,10 +22,16 @@ const PERMISSIONS = {
   WALLETS_DELETE: 'wallets:delete',
 
   // Stream (recurring donations) permissions
+  // @deprecated Use RECURRING_* permissions instead. Retained for backward compatibility.
   STREAM_CREATE: 'stream:create',
   STREAM_READ: 'stream:read',
   STREAM_UPDATE: 'stream:update',
   STREAM_DELETE: 'stream:delete',
+
+  // Recurring donation permissions
+  RECURRING_READ: 'recurring:read',
+  RECURRING_WRITE: 'recurring:write',
+  RECURRING_ADMIN: 'recurring:admin',
 
   // Stats permissions
   STATS_READ: 'stats:read',

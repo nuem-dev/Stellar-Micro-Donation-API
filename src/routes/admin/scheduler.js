@@ -13,6 +13,8 @@ const { PERMISSIONS } = require('../../utils/permissions');
 const asyncHandler = require('../../utils/asyncHandler');
 const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../../middleware/payloadSizeLimiter');
 const AuditLogService = require('../../services/AuditLogService');
+const { requireApproval, requireDifferentApprover } = require('../../middleware/rbac');
+const PendingActionService = require('../../services/PendingActionService');
 
 /**
  * GET /admin/scheduler/status
@@ -110,5 +112,116 @@ router.post('/resume', checkPermission(PERMISSIONS.ADMIN_ALL), payloadSizeLimite
     next(err);
   }
 }));
+
+/**
+ * GET /admin/pending-actions
+ * List pending admin actions awaiting a second approver.
+ * Expired actions are marked as expired and audit-logged.
+ */
+router.get('/pending-actions', checkPermission(PERMISSIONS.ADMIN_ALL), asyncHandler(async (req, res, next) => {
+  try {
+    const pendingActions = await PendingActionService.listPending({ expireStale: true });
+
+    res.json({
+      success: true,
+      data: pendingActions,
+    });
+  } catch (err) {
+    next(err);
+  }
+}));
+
+/**
+ * POST /admin/pending-actions/:id/approve
+ * Approve a pending admin action as a different admin, then execute it.
+ */
+router.post(
+  '/pending-actions/:id/approve',
+  checkPermission(PERMISSIONS.ADMIN_ALL),
+  requireDifferentApprover,
+  payloadSizeLimiter(ENDPOINT_LIMITS.admin),
+  asyncHandler(async (req, res, next) => {
+    try {
+      const result = await PendingActionService.approve(req.params.id, {
+        approverId: req.admin ? req.admin.id : req.user && req.user.id,
+        requestId: req.id,
+        ipAddress: req.ip,
+      });
+
+      res.json({
+        success: true,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  })
+);
+
+/**
+ * POST /admin/pending-actions/:id/reject
+ * Reject a pending admin action as a different admin.
+ */
+router.post(
+  '/pending-actions/:id/reject',
+  checkPermission(PERMISSIONS.ADMIN_ALL),
+  requireDifferentApprover,
+  payloadSizeLimiter(ENDPOINT_LIMITS.admin),
+  asyncHandler(async (req, res, next) => {
+    try {
+      const result = await PendingActionService.reject(req.params.id, {
+        approverId: req.admin ? req.admin.id : req.user && req.user.id,
+        reason: req.body && req.body.reason,
+        requestId: req.id,
+        ipAddress: req.ip,
+      });
+
+      res.json({
+        success: true,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  })
+);
+
+/**
+ * POST /admin/kek/rotate
+ * Queue a KEK rotation pending action requiring a second admin's approval.
+ */
+router.post(
+  '/kek/rotate',
+  checkPermission(PERMISSIONS.ADMIN_ALL),
+  requireApproval('kek_rotation'),
+  payloadSizeLimiter(ENDPOINT_LIMITS.admin),
+  asyncHandler(async (req, res, next) => {
+    try {
+      const pendingAction = await PendingActionService.create({
+        operation: 'kek_rotation',
+        requestedBy: req.admin ? req.admin.id : req.user && req.user.id,
+        payload: req.body || {},
+        requestId: req.id,
+        ipAddress: req.ip,
+      });
+
+      res.status(202).json({
+        success: true,
+        data: pendingAction,
+      });
+    } catch (err) {
+      next(err);
+    }
+  })
+);
+
+// Register executor for the KEK rotation pending action.
+PendingActionService.registerExecutor('kek_rotation', async (action) => {
+  const serviceContainer = require('../../config/serviceContainer');
+  const kekService = serviceContainer.getKekService
+    ? serviceContainer.getKekService()
+    : require('../../services/KekService');
+  return kekService.rotateKek(action.payload || {});
+});
 
 module.exports = router;

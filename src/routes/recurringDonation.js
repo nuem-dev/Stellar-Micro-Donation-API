@@ -32,6 +32,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../middleware/payloadSizeLimiter');
 const RecurringDonationService = require('../services/RecurringDonationService');
 const AuditLogService = require('../services/AuditLogService');
+const WebhookService = require('../services/WebhookService');
 
 const { RecurringScheduleError, CODES, formatSchedule } = RecurringDonationService;
 
@@ -72,6 +73,33 @@ function actorFrom(req) {
   return { user: req.user, apiKey: req.apiKey };
 }
 
+function actorIdFrom(req) {
+  return (req.apiKey && req.apiKey.id) || (req.user && req.user.id) || null;
+}
+
+/**
+ * Emit a webhook event for a recurring donation lifecycle change. Failures are
+ * logged but never fail the HTTP request.
+ */
+async function emitRecurringEvent(eventType, schedule, extra = {}) {
+  try {
+    await WebhookService.dispatch(eventType, {
+      scheduleId: schedule.id,
+      status: schedule.status,
+      amountStroops: schedule.amountStroops,
+      frequency: schedule.frequency,
+      nextExecutionDate: schedule.nextExecutionDate,
+      ...extra,
+    });
+  } catch (error) {
+    log.warn('RECURRING_DONATION_ROUTE', 'Failed to emit webhook event', {
+      eventType,
+      scheduleId: schedule.id,
+      error: error.message,
+    });
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /donations/recurring
 // ─────────────────────────────────────────────────────────────────────────────
@@ -90,7 +118,7 @@ function actorFrom(req) {
  * @body {string}  [webhookUrl]        - URL to POST on persistent failure
  * @body {string}  [startDate]         - ISO date for first execution (default: now + 1 interval)
  */
-router.post('/', checkPermission(PERMISSIONS.STREAM_CREATE), payloadSizeLimiter(ENDPOINT_LIMITS.singleDonation), asyncHandler(async (req, res, next) => {
+router.post('/', checkPermission(PERMISSIONS.RECURRING_CREATE), payloadSizeLimiter(ENDPOINT_LIMITS.singleDonation), asyncHandler(async (req, res, next) => {
   try {
     const schedule = await RecurringDonationService.create(req.body || {});
 
@@ -120,11 +148,54 @@ router.post('/', checkPermission(PERMISSIONS.STREAM_CREATE), payloadSizeLimiter(
  *          recalculates nextExecutionDate from now.
  * @access  stream:update
  */
-router.patch('/:id', checkPermission(PERMISSIONS.STREAM_UPDATE), payloadSizeLimiter(ENDPOINT_LIMITS.stream), asyncHandler(async (req, res, next) => {
+router.patch('/:id', checkPermission(PERMISSIONS.RECURRING_UPDATE), payloadSizeLimiter(ENDPOINT_LIMITS.stream), asyncHandler(async (req, res, next) => {
   try {
+    const body = req.body || {};
+
+    // Validate the editable fields before handing off to the service.
+    if (body.amount !== undefined) {
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return res.status(422).json({
+          success: false,
+          error: 'amount must be a positive number',
+          code: CODES.INVALID_AMOUNT,
+        });
+      }
+    }
+
+    if (body.frequency !== undefined) {
+      const allowed = ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'custom'];
+      if (!allowed.includes(body.frequency)) {
+        return res.status(400).json({
+          success: false,
+          error: `Invalid frequency. Must be one of: ${allowed.join(', ')}`,
+          code: CODES.INVALID_FREQUENCY,
+        });
+      }
+    }
+
+    if (body.nextExecutionDate !== undefined) {
+      const parsed = new Date(body.nextExecutionDate);
+      if (Number.isNaN(parsed.getTime())) {
+        return res.status(400).json({
+          success: false,
+          error: 'nextExecutionDate must be a valid ISO date',
+          code: CODES.INVALID_START_DATE,
+        });
+      }
+    }
+
+    if (body.memo !== undefined && (typeof body.memo !== 'string' || body.memo.length > 500)) {
+      return res.status(400).json({
+        success: false,
+        error: 'memo must be a string of at most 500 characters',
+      });
+    }
+
     const { schedule, oldValues, newValues } = await RecurringDonationService.update(
       req.params.id,
-      req.body || {},
+      body,
       actorFrom(req),
     );
 
@@ -133,12 +204,14 @@ router.patch('/:id', checkPermission(PERMISSIONS.STREAM_UPDATE), payloadSizeLimi
       action: 'SCHEDULE_UPDATED',
       severity: AuditLogService.SEVERITY.MEDIUM,
       result: 'SUCCESS',
-      userId: (req.apiKey && req.apiKey.id) || (req.user && req.user.id) || null,
+      userId: actorIdFrom(req),
       requestId: req.id,
       ipAddress: req.ip,
       resource: `recurring_donation/${req.params.id}`,
       details: { scheduleId: req.params.id, oldValues, newValues },
     });
+
+    await emitRecurringEvent('recurring_donation.updated', schedule, { oldValues, newValues });
 
     return res.json({ success: true, message: 'Schedule updated successfully', data: schedule });
   } catch (error) {
@@ -155,9 +228,24 @@ router.patch('/:id', checkPermission(PERMISSIONS.STREAM_UPDATE), payloadSizeLimi
  * @desc    Pause an active schedule (owner or admin)
  * @access  stream:update
  */
-router.post('/:id/pause', checkPermission(PERMISSIONS.STREAM_UPDATE), asyncHandler(async (req, res, next) => {
+router.post('/:id/pause', checkPermission(PERMISSIONS.RECURRING_UPDATE), asyncHandler(async (req, res, next) => {
   try {
     const data = await RecurringDonationService.pause(req.params.id, actorFrom(req));
+
+    await AuditLogService.log({
+      category: AuditLogService.CATEGORY.FINANCIAL_OPERATION,
+      action: 'SCHEDULE_PAUSED',
+      severity: AuditLogService.SEVERITY.MEDIUM,
+      result: 'SUCCESS',
+      userId: actorIdFrom(req),
+      requestId: req.id,
+      ipAddress: req.ip,
+      resource: `recurring_donation/${req.params.id}`,
+      details: { scheduleId: req.params.id, status: data.status },
+    });
+
+    await emitRecurringEvent('recurring_donation.paused', data);
+
     return res.json({ success: true, message: 'Recurring donation schedule paused successfully', data });
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -169,9 +257,24 @@ router.post('/:id/pause', checkPermission(PERMISSIONS.STREAM_UPDATE), asyncHandl
  * @desc    Resume a paused schedule; nextExecutionDate is recalculated (owner or admin)
  * @access  stream:update
  */
-router.post('/:id/resume', checkPermission(PERMISSIONS.STREAM_UPDATE), asyncHandler(async (req, res, next) => {
+router.post('/:id/resume', checkPermission(PERMISSIONS.RECURRING_UPDATE), asyncHandler(async (req, res, next) => {
   try {
     const data = await RecurringDonationService.resume(req.params.id, actorFrom(req));
+
+    await AuditLogService.log({
+      category: AuditLogService.CATEGORY.FINANCIAL_OPERATION,
+      action: 'SCHEDULE_RESUMED',
+      severity: AuditLogService.SEVERITY.MEDIUM,
+      result: 'SUCCESS',
+      userId: actorIdFrom(req),
+      requestId: req.id,
+      ipAddress: req.ip,
+      resource: `recurring_donation/${req.params.id}`,
+      details: { scheduleId: req.params.id, status: data.status },
+    });
+
+    await emitRecurringEvent('recurring_donation.resumed', data);
+
     return res.json({ success: true, message: 'Recurring donation schedule resumed successfully', data });
   } catch (error) {
     return handleServiceError(error, res, next);
@@ -188,7 +291,7 @@ router.post('/:id/resume', checkPermission(PERMISSIONS.STREAM_UPDATE), asyncHand
  * @access  stream:read
  * @query   {string} [status] - Filter by status (active|paused|cancelled|completed)
  */
-router.get('/', checkPermission(PERMISSIONS.STREAM_READ), asyncHandler(async (req, res, next) => {
+router.get('/', checkPermission(PERMISSIONS.RECURRING_READ), asyncHandler(async (req, res, next) => {
   try {
     const { status } = req.query;
 
@@ -240,7 +343,7 @@ router.get('/', checkPermission(PERMISSIONS.STREAM_READ), asyncHandler(async (re
  * @desc    Get a specific recurring donation schedule
  * @access  stream:read
  */
-router.get('/:id', checkPermission(PERMISSIONS.STREAM_READ), asyncHandler(async (req, res, next) => {
+router.get('/:id', checkPermission(PERMISSIONS.RECURRING_READ), asyncHandler(async (req, res, next) => {
   try {
     const schedule = await Database.get(
       `SELECT rd.id, rd.amount_stroops, rd.frequency, rd.customIntervalDays,
@@ -275,7 +378,7 @@ router.get('/:id', checkPermission(PERMISSIONS.STREAM_READ), asyncHandler(async 
  * @desc    Cancel a recurring donation schedule
  * @access  stream:delete
  */
-router.delete('/:id', checkPermission(PERMISSIONS.STREAM_DELETE), asyncHandler(async (req, res, next) => {
+router.delete('/:id', checkPermission(PERMISSIONS.RECURRING_DELETE), asyncHandler(async (req, res, next) => {
   try {
     const schedule = await Database.get(
       'SELECT id, status FROM recurring_donations WHERE id = ?',
@@ -317,7 +420,7 @@ router.delete('/:id', checkPermission(PERMISSIONS.STREAM_DELETE), asyncHandler(a
  * @query   {number} [limit=20]  - Max records to return (1-100)
  * @query   {number} [offset=0]  - Pagination offset
  */
-router.get('/:id/history', checkPermission(PERMISSIONS.STREAM_READ), asyncHandler(async (req, res, next) => {
+router.get('/:id/history', checkPermission(PERMISSIONS.RECURRING_READ), asyncHandler(async (req, res, next) => {
   try {
     // Verify schedule exists
     const schedule = await Database.get(

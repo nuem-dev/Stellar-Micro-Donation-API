@@ -188,29 +188,37 @@ async function rotate({ oldKey, newKey, verifyOnly }) {
   }
 }
 
-const verifyOnly = process.argv.includes('--verify');
-const oldKey = process.env.ENCRYPTION_KEY;
-const newKey = verifyOnly ? process.env.ENCRYPTION_KEY : process.env.NEW_ENCRYPTION_KEY;
+function main(argv = process.argv, env = process.env) {
+  const verifyOnly = argv.includes('--verify');
+  const oldKey = env.ENCRYPTION_KEY;
+  const newKey = verifyOnly ? env.ENCRYPTION_KEY : env.NEW_ENCRYPTION_KEY;
 
-if (!oldKey) {
-  console.error('✗ ENCRYPTION_KEY (old key) is required.');
-  process.exit(1);
-}
-if (!verifyOnly && !newKey) {
-  console.error('✗ NEW_ENCRYPTION_KEY is required for rotation.');
-  process.exit(1);
-}
-if (!verifyOnly && oldKey === newKey) {
-  console.error('✗ ENCRYPTION_KEY and NEW_ENCRYPTION_KEY must be different.');
-  process.exit(1);
-}
-
-rotate({ oldKey, newKey, verifyOnly })
-  .then(() => {
-    process.exit(0);
-  })
-  .catch((err) => {
-    console.error('✗ Rotation failed:', err.message);
-    if (err.stack) console.error(err.stack);
+  if (!oldKey) {
+    console.error('✗ ENCRYPTION_KEY (old key) is required.');
     process.exit(1);
-  });
+  }
+  if (!verifyOnly && !newKey) {
+    console.error('✗ NEW_ENCRYPTION_KEY is required for rotation.');
+    process.exit(1);
+  }
+  if (!verifyOnly && oldKey === newKey) {
+    console.error('✗ ENCRYPTION_KEY and NEW_ENCRYPTION_KEY must be different.');
+    process.exit(1);
+  }
+
+  return rotate({ oldKey, newKey, verifyOnly });
+}
+
+module.exports = { rotate, main, deriveKEK, encryptDEK, decryptDEK };
+
+if (require.main === module) {
+  main()
+    .then(() => {
+      process.exit(0);
+    })
+    .catch((err) => {
+      console.error('✗ Rotation failed:', err.message);
+      if (err.stack) console.error(err.stack);
+      process.exit(1);
+    });
+}

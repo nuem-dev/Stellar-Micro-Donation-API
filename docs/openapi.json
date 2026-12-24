@@ -104,6 +104,48 @@
         },
         "type": "object"
       },
+      "RecurringDonation": {
+        "properties": {
+          "amount": {
+            "example": 10,
+            "type": "number"
+          },
+          "donorPublicKey": {
+            "type": "string"
+          },
+          "frequency": {
+            "enum": [
+              "daily",
+              "weekly",
+              "monthly"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memo": {
+            "nullable": true,
+            "type": "string"
+          },
+          "nextExecutionDate": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recipientPublicKey": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "paused",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "PaginationMeta": {
         "properties": {
           "direction": {
@@ -1822,6 +1864,213 @@
         "summary": "Get a donation by ID",
         "tags": [
           "Donations"
+        ]
+      }
+    },
+    "/donations/recurring/{id}": {
+      "patch": {
+        "description": "Update a recurring donation schedule in place without changing its id. Requires the `recurring:update` permission. Changes are audit-logged and emit a `recurring_donation.updated` webhook event.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "amount": {
+                    "description": "New donation amount per execution",
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "frequency": {
+                    "description": "New execution frequency",
+                    "enum": [
+                      "daily",
+                      "weekly",
+                      "monthly"
+                    ],
+                    "type": "string"
+                  },
+                  "memo": {
+                    "description": "New memo attached to each execution",
+                    "maxLength": 28,
+                    "type": "string"
+                  },
+                  "nextExecutionDate": {
+                    "description": "New next run date (ISO 8601)",
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RecurringDonation"
+                    },
+                    "success": {
+                      "example": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Schedule updated"
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Caller lacks the recurring:update permission"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Edit a recurring donation schedule",
+        "tags": [
+          "Stream"
+        ]
+      }
+    },
+    "/donations/recurring/{id}/pause": {
+      "post": {
+        "description": "Pause a recurring donation schedule. Paused schedules are skipped by the scheduler until resumed. Requires the `recurring:pause` permission. Audit-logged and emits a `recurring_donation.paused` webhook event.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RecurringDonation"
+                    },
+                    "success": {
+                      "example": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Schedule paused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Caller lacks the recurring:pause permission"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Schedule is already paused"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Pause a recurring donation schedule",
+        "tags": [
+          "Stream"
+        ]
+      }
+    },
+    "/donations/recurring/{id}/resume": {
+      "post": {
+        "description": "Resume a paused recurring donation schedule. Requires the `recurring:resume` permission. Audit-logged and emits a `recurring_donation.resumed` webhook event.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RecurringDonation"
+                    },
+                    "success": {
+                      "example": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Schedule resumed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Caller lacks the recurring:resume permission"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Schedule is not paused"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Resume a paused recurring donation schedule",
+        "tags": [
+          "Stream"
         ]
       }
     },

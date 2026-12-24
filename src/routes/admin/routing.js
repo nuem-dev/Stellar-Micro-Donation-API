@@ -14,13 +14,74 @@ const serviceContainer = require('../../config/serviceContainer');
 const asyncHandler = require('../../utils/asyncHandler');
 const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../../middleware/payloadSizeLimiter');
 const { validateLimit } = require('../../utils/pagination');
+const { requireApproval, registerExecutor } = require('../../middleware/requireApproval');
+const AuditLogService = require('../../services/AuditLogService');
+
+const ROUTING_APPROVAL_OPERATION = 'routing_change';
+
+/**
+ * Register the executor that replays an approved routing change against the
+ * recipient pool repository. Called once when this module is loaded.
+ */
+registerExecutor(ROUTING_APPROVAL_OPERATION, async (pendingAction) => {
+  const repo = serviceContainer.getRecipientPoolRepo();
+  const rrRepo = serviceContainer.getRoundRobinStateRepo();
+  const { method, path, body = {} } = pendingAction.payload || {};
+
+  if (method === 'POST' && path === '/pools') {
+    await repo.create(body.name, body.recipients || []);
+    return { name: body.name };
+  }
+
+  if (method === 'POST' && /^\/pools\/[^/]+\/members$/.test(path)) {
+    const name = decodeURIComponent(path.split('/')[2]);
+    await repo.addMembers(name, body.recipients, rrRepo);
+    return { name, added: body.recipients.length };
+  }
+
+  if (method === 'DELETE' && /^\/pools\/[^/]+\/members$/.test(path)) {
+    const name = decodeURIComponent(path.split('/')[2]);
+    await repo.removeMembers(name, body.recipientIds, rrRepo);
+    return { name, removed: body.recipientIds.length };
+  }
+
+  if (method === 'DELETE' && /^\/pools\/[^/]+$/.test(path)) {
+    const name = decodeURIComponent(path.split('/')[2]);
+    await repo.delete(name);
+    return { name, deleted: true };
+  }
+
+  if (method === 'POST' && path === '/strategies') {
+    const configRepo = serviceContainer.getRoutingConfigRepo();
+    await configRepo.setStrategy(body.poolName, body.strategy);
+    return { poolName: body.poolName, strategy: body.strategy };
+  }
+
+  throw new Error(`Unsupported routing approval payload: ${method} ${path}`);
+});
 
 /**
  * POST /admin/routing/pools
  * Create a new recipient pool.
  * Body: { name: string, recipients?: Array<{id, displayName?, latitude?, longitude?, campaignDeadline?}> }
  */
-router.post('/pools', requireApiKey, requireAdmin(), payloadSizeLimiter(ENDPOINT_LIMITS.admin), asyncHandler(async (req, res, next) => {
+router.post('/pools', requireApiKey, requireAdmin(), payloadSizeLimiter(ENDPOINT_LIMITS.admin), requireApproval(ROUTING_APPROVAL_OPERATION, {
+  buildPayload: (req) => ({ method: 'POST', path: '/pools', body: req.body }),
+  validate: (req) => {
+    const { name } = req.body || {};
+    if (!name) {
+      return { code: 'VALIDATION_ERROR', message: 'name is required' };
+    }
+    return null;
+  },
+  audit: (req, pendingAction) => AuditLogService.log({
+    action: 'routing_change.pending',
+    actor: req.admin?.id || req.apiKeyId || 'unknown',
+    resource: 'routing',
+    resourceId: pendingAction.id,
+    details: { method: 'POST', path: '/pools', body: req.body },
+  }),
+}), asyncHandler(async (req, res, next) => {
   try {
     const { name, recipients = [] } = req.body;
     if (!name) {
@@ -28,6 +89,12 @@ router.post('/pools', requireApiKey, requireAdmin(), payloadSizeLimiter(ENDPOINT
     }
     const repo = serviceContainer.getRecipientPoolRepo();
     await repo.create(name, recipients);
+    await AuditLogService.log({
+      action: 'routing_change.executed',
+      actor: req.admin?.id || req.apiKeyId || 'unknown',
+      resource: 'routing',
+      details: { method: 'POST', path: '/pools', name },
+    });
     res.status(201).json({ success: true, data: { name } });
   } catch (error) {
     next(error);
@@ -53,7 +120,23 @@ router.get('/pools/:name', requireApiKey, requireAdmin(), asyncHandler(async (re
  * Add members to an existing pool.
  * Body: { recipients: Array<{id, displayName?, latitude?, longitude?, campaignDeadline?}> }
  */
-router.post('/pools/:name/members', requireApiKey, requireAdmin(), payloadSizeLimiter(ENDPOINT_LIMITS.admin), asyncHandler(async (req, res, next) => {
+router.post('/pools/:name/members', requireApiKey, requireAdmin(), payloadSizeLimiter(ENDPOINT_LIMITS.admin), requireApproval(ROUTING_APPROVAL_OPERATION, {
+  buildPayload: (req) => ({ method: 'POST', path: `/pools/${encodeURIComponent(req.params.name)}/members`, body: req.body }),
+  validate: (req) => {
+    const { recipients } = req.body || {};
+    if (!Array.isArray(recipients) || recipients.length === 0) {
+      return { code: 'VALIDATION_ERROR', message: 'recipients must be a non-empty array' };
+    }
+    return null;
+  },
+  audit: (req, pendingAction) => AuditLogService.log({
+    action: 'routing_change.pending',
+    actor: req.admin?.id || req.apiKeyId || 'unknown',
+    resource: 'routing',
+    resourceId: pendingAction.id,
+    details: { method: 'POST', path: `/pools/${req.params.name}/members`, body: req.body },
+  }),
+}), asyncHandler(async (req, res, next) => {
   try {
     const { recipients } = req.body;
     if (!Array.isArray(recipients) || recipients.length === 0) {
@@ -62,6 +145,12 @@ router.post('/pools/:name/members', requireApiKey, requireAdmin(), payloadSizeLi
     const repo = serviceContainer.getRecipientPoolRepo();
     const rrRepo = serviceContainer.getRoundRobinStateRepo();
     await repo.addMembers(req.params.name, recipients, rrRepo);
+    await AuditLogService.log({
+      action: 'routing_change.executed',
+      actor: req.admin?.id || req.apiKeyId || 'unknown',
+      resource: 'routing',
+      details: { method: 'POST', path: `/pools/${req.params.name}/members`, added: recipients.length },
+    });
     res.json({ success: true, data: { name: req.params.name, added: recipients.length } });
   } catch (error) {
     next(error);
@@ -73,7 +162,23 @@ router.post('/pools/:name/members', requireApiKey, requireAdmin(), payloadSizeLi
  * Remove members from a pool.
  * Body: { recipientIds: string[] }
  */
-router.delete('/pools/:name/members', requireApiKey, requireAdmin(), asyncHandler(async (req, res, next) => {
+router.delete('/pools/:name/members', requireApiKey, requireAdmin(), requireApproval(ROUTING_APPROVAL_OPERATION, {
+  buildPayload: (req) => ({ method: 'DELETE', path: `/pools/${encodeURIComponent(req.params.name)}/members`, body: req.body }),
+  validate: (req) => {
+    const { recipientIds } = req.body || {};
+    if (!Array.isArray(recipientIds) || recipientIds.length === 0) {
+      return { code: 'VALIDATION_ERROR', message: 'recipientIds must be a non-empty array' };
+    }
+    return null;
+  },
+  audit: (req, pendingAction) => AuditLogService.log({
+    action: 'routing_change.pending',
+    actor: req.admin?.id || req.apiKeyId || 'unknown',
+    resource: 'routing',
+    resourceId: pendingAction.id,
+    details: { method: 'DELETE', path: `/pools/${req.params.name}/members`, body: req.body },
+  }),
+}), asyncHandler(async (req, res, next) => {
   try {
     const { recipientIds } = req.body;
     if (!Array.isArray(recipientIds) || recipientIds.length === 0) {
@@ -82,6 +187,12 @@ router.delete('/pools/:name/members', requireApiKey, requireAdmin(), asyncHandle
     const repo = serviceContainer.getRecipientPoolRepo();
     const rrRepo = serviceContainer.getRoundRobinStateRepo();
     await repo.removeMembers(req.params.name, recipientIds, rrRepo);
+    await AuditLogService.log({
+      action: 'routing_change.executed',
+      actor: req.admin?.id || req.apiKeyId || 'unknown',
+      resource: 'routing',
+      details: { method: 'DELETE', path: `/pools/${req.params.name}/members`, removed: recipientIds.length },
+    });
     res.json({ success: true, data: { name: req.params.name, removed: recipientIds.length } });
   } catch (error) {
     next(error);
@@ -92,10 +203,25 @@ router.delete('/pools/:name/members', requireApiKey, requireAdmin(), asyncHandle
  * DELETE /admin/routing/pools/:name
  * Delete a pool and all its members.
  */
-router.delete('/pools/:name', requireApiKey, requireAdmin(), asyncHandler(async (req, res, next) => {
+router.delete('/pools/:name', requireApiKey, requireAdmin(), requireApproval(ROUTING_APPROVAL_OPERATION, {
+  buildPayload: (req) => ({ method: 'DELETE', path: `/pools/${encodeURIComponent(req.params.name)}`, body: req.body }),
+  audit: (req, pendingAction) => AuditLogService.log({
+    action: 'routing_change.pending',
+    actor: req.admin?.id || req.apiKeyId || 'unknown',
+    resource: 'routing',
+    resourceId: pendingAction.id,
+    details: { method: 'DELETE', path: `/pools/${req.params.name}` },
+  }),
+}), asyncHandler(async (req, res, next) => {
   try {
     const repo = serviceContainer.getRecipientPoolRepo();
     await repo.delete(req.params.name);
+    await AuditLogService.log({
+      action: 'routing_change.executed',
+      actor: req.admin?.id || req.apiKeyId || 'unknown',
+      resource: 'routing',
+      details: { method: 'DELETE', path: `/pools/${req.params.name}` },
+    });
     res.json({ success: true, data: { name: req.params.name, deleted: true } });
   } catch (error) {
     next(error);
@@ -107,7 +233,27 @@ router.delete('/pools/:name', requireApiKey, requireAdmin(), asyncHandler(async 
  * Set the active routing strategy for a pool.
  * Body: { poolName: string, strategy: string }
  */
-router.post('/strategies', requireApiKey, requireAdmin(), payloadSizeLimiter(ENDPOINT_LIMITS.admin), asyncHandler(async (req, res, next) => {
+router.post('/strategies', requireApiKey, requireAdmin(), payloadSizeLimiter(ENDPOINT_LIMITS.admin), requireApproval(ROUTING_APPROVAL_OPERATION, {
+  buildPayload: (req) => ({ method: 'POST', path: '/strategies', body: req.body }),
+  validate: (req) => {
+    const { poolName, strategy } = req.body || {};
+    if (!poolName || !strategy) {
+      return { code: 'VALIDATION_ERROR', message: 'poolName and strategy are required' };
+    }
+    const VALID_STRATEGIES = ['round-robin', 'weighted', 'priority', 'highest-need', 'geographic', 'campaign-urgency'];
+    if (!VALID_STRATEGIES.includes(strategy)) {
+      return { code: 'VALIDATION_ERROR', message: `strategy must be one of: ${VALID_STRATEGIES.join(', ')}` };
+    }
+    return null;
+  },
+  audit: (req, pendingAction) => AuditLogService.log({
+    action: 'routing_change.pending',
+    actor: req.admin?.id || req.apiKeyId || 'unknown',
+    resource: 'routing',
+    resourceId: pendingAction.id,
+    details: { method: 'POST', path: '/strategies', body: req.body },
+  }),
+}), asyncHandler(async (req, res, next) => {
   try {
     const { poolName, strategy } = req.body;
     if (!poolName || !strategy) {
@@ -125,6 +271,12 @@ router.post('/strategies', requireApiKey, requireAdmin(), payloadSizeLimiter(END
     }
     const configRepo = serviceContainer.getRoutingConfigRepo();
     await configRepo.setStrategy(poolName, strategy);
+    await AuditLogService.log({
+      action: 'routing_change.executed',
+      actor: req.admin?.id || req.apiKeyId || 'unknown',
+      resource: 'routing',
+      details: { method: 'POST', path: '/strategies', poolName, strategy },
+    });
     res.json({ success: true, data: { poolName, strategy } });
   } catch (error) {
     next(error);

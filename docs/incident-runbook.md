@@ -318,11 +318,17 @@
    ```bash
    npm run generate-key
    ```
-   b. Run the re-encryption script to rotate all encrypted data:
+   b. Rotate the KEK and re-encrypt all data at rest using the tested procedure:
    ```bash
-   node src/scripts/reencrypt-memos.js
-   node src/scripts/rotateKEK.js
+   npm run rotate-kek              # rotate the KEK (old key retained for decryption)
+   npm run migrate:reencrypt       # re-encrypt memos and backups with the new KEK
+   npm run rotate-kek -- --verify  # verify all data decrypts with the new key only
    ```
+   This exact command sequence is exercised end to end in CI by the integration test
+   [`tests/integration/kekRotation.test.js`](../tests/integration/kekRotation.test.js),
+   which seeds encrypted memos and backups, rotates the KEK, re-encrypts, and asserts that
+   all data decrypts with the new key and no longer with the old one. If the test is green
+   on `main`, the procedure is known to work.
    c. Update `.env` / secrets manager with the new key.
    d. Restart all server instances.
 
