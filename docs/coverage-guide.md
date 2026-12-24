@@ -6,12 +6,37 @@ This project enforces minimum test coverage thresholds to maintain code quality 
 
 ## Current Thresholds
 
-All metrics must meet or exceed **60%** coverage:
+A **global** threshold applies to the whole codebase, and per-path thresholds
+apply to selected files.
 
-- **Branches**: 60%
-- **Functions**: 60%
-- **Lines**: 60%
-- **Statements**: 60%
+Global threshold (applies to the aggregate of all measured files):
+
+| Metric | Minimum |
+|---|---|
+| Branches | 80% |
+| Functions | 80% |
+| Lines | 80% |
+| Statements | 80% |
+
+Per-path thresholds (each path must individually meet these values):
+
+| Path | Branches | Functions | Lines | Statements |
+|---|---|---|---|---|
+| `src/middleware/apiKey.js` | 90% | 90% | 90% | 90% |
+| `src/middleware/rbac.js` | 90% | 90% | 90% | 90% |
+| `src/middleware/idempotency.js` | 90% | 90% | 90% | 90% |
+| `src/middleware/auth.js` | 90% | 90% | 90% | 90% |
+| `src/services/DonationService.js` | 90% | 90% | 90% | 90% |
+| `src/services/StellarService.js` | 90% | 90% | 90% | 90% |
+| `src/middleware/rbac.js` | 90% | 90% | 90% | 90% |
+| `src/utils/money.js` | 90% | 90% | 90% | 90% |
+| `src/utils/money.js` | 90% | 90% | 90% | 90% |
+| `src/utils/feeCalculator.js` | 90% | 90% | 90% | 90% |
+
+To raise a threshold: add tests until the per-path metric meets the target,
+then update the matching entry in `jest.config.js` and the table above in one
+commit. To lower the global threshold, lower the `global` entry in
+`jest.config.js` and the global row above in the same commit.
 
 ## Running Coverage Locally
 
@@ -49,7 +74,7 @@ The HTML report shows:
 Coverage is enforced through GitHub Actions:
 
 1. **On Pull Request**: Coverage workflow runs automatically
-2. **Threshold Check**: Jest validates all metrics meet 60% minimum
+2. **Threshold Check**: Jest validates all metrics meet the global minimum (80%)
 3. **Build Status**:
    - ✅ **Pass**: Coverage meets thresholds, PR can merge
    - ❌ **Fail**: Coverage below thresholds, PR blocked

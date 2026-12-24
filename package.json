@@ -3,6 +3,10 @@
   "version": "1.0.0",
   "description": "Micro-donation API using Stellar blockchain",
   "license": "MIT",
+  "overrides": {
+    "body-parser": "^1.20.9",
+    "proxy-addr": "^2.0.8"
+  },
   "main": "src/app.js",
   "engines": {
     "node": ">=24.0.0",

@@ -67,7 +67,7 @@ npm run config:check      # what CI runs: schema covers src/, generated files ar
 | `SHUTDOWN_TIMEOUT` | integer | — | no | Deprecated alias for `SHUTDOWN_TIMEOUT_MS` (milliseconds). Read only when `SHUTDOWN_TIMEOUT_MS` is unset **Deprecated** — use `SHUTDOWN_TIMEOUT_MS`. |
 | `SHUTDOWN_TIMEOUT_MS` | integer | `30000` | no | Milliseconds to wait for graceful shutdown before force-exit Minimum: 1. |
 | `STARTUP_REQUIRE_HORIZON` | boolean | `false` | no | When `true`, startup fails if the Horizon connectivity check fails instead of only logging a warning |
-| `TRUSTED_PROXIES` | string | `loopback` | no | Comma-separated list of trusted proxy IPs/CIDRs. Passed to Express `trust proxy`. Set to the address of your load balancer in production |
+| `TRUSTED_PROXIES` | string | `loopback` | no | Comma-separated list of trusted proxy IPs/CIDRs. Passed to Express `trust proxy`. Set to the address of your load balancer in production. Safe example: `TRUSTED_PROXIES=10.244.0.0/16` |
 | `HSTS_MAX_AGE` | integer | `31536000` | no | Strict-Transport-Security `max-age` in seconds. Sent only when `NODE_ENV=production` Minimum: 0. |
 | `HSTS_INCLUDE_SUBDOMAINS` | boolean | `true` | no | Add `includeSubDomains` to Strict-Transport-Security. Sent only when `NODE_ENV=production` |
 | `HSTS_PRELOAD` | boolean | `false` | no | Add `preload` to Strict-Transport-Security. Only enable after the domain is submitted to the browser preload list; this applies to all subdomains. Sent only when `NODE_ENV=production` |
