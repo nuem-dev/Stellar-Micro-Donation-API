@@ -64,7 +64,7 @@ function escapeField(value) {
  * @param {string}  [options.lineEnding='\n'] - Row terminator (default LF)
  * @returns {string} Complete CSV text
  */
-function serialize(headers, rows, options = {}) {
+function serializeRows(headers, rows, options = {}) {
   const {
     bom = false,
     delimiter = ',',
@@ -89,4 +89,11 @@ function serialize(headers, rows, options = {}) {
   return output.join(lineEnding);
 }
 
-module.exports = { escapeField, serialize };
+/**
+ * Backwards-compatible alias for {@link serializeRows}.
+ * All export types should use `serializeRows`; `serialize` is kept so existing
+ * callers keep working while they migrate to the shared export pipeline.
+ */
+const serialize = serializeRows;
+
+module.exports = { escapeField, serializeRows, serialize };

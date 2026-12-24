@@ -13,6 +13,171 @@ const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
 const { spec, publicSpec, sortObjectKeys } = require('../src/config/openapi');
+const schemaRegistry = require('../src/middleware/schemaRegistry');
+
+/**
+ * Convert a JSON Schema (draft-07 style, as used by ajv) into an OpenAPI 3.0
+ * compatible schema. OpenAPI 3.0 does not support `$schema`, `$id`, or
+ * `nullable`-less `type: ['string', 'null']` unions, so we normalise the
+ * common cases while preserving structure.
+ *
+ * @param {*} schema
+ * @returns {*}
+ */
+function toOpenApiSchema(schema) {
+  if (Array.isArray(schema)) {
+    return schema.map(toOpenApiSchema);
+  }
+  if (!schema || typeof schema !== 'object') {
+    return schema;
+  }
+  const out = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === '$schema' || key === '$id') {
+      continue;
+    }
+    if (key === 'type' && Array.isArray(value)) {
+      const nonNull = value.filter((t) => t !== 'null');
+      if (value.includes('null')) {
+        out.nullable = true;
+      }
+      if (nonNull.length === 1) {
+        out.type = nonNull[0];
+      } else if (nonNull.length > 1) {
+        out.type = nonNull;
+      }
+      continue;
+    }
+    if (key === 'properties' && value && typeof value === 'object') {
+      const props = {};
+      for (const propName of Object.keys(value).sort()) {
+        props[propName] = toOpenApiSchema(value[propName]);
+      }
+      out.properties = props;
+      continue;
+    }
+    if (key === 'items' || key === 'additionalProperties' || key === 'not') {
+      out[key] = typeof value === 'object' ? toOpenApiSchema(value) : value;
+      continue;
+    }
+    if (['allOf', 'anyOf', 'oneOf'].includes(key) && Array.isArray(value)) {
+      out[key] = value.map(toOpenApiSchema);
+      continue;
+    }
+    if (key === 'required' && Array.isArray(value)) {
+      out.required = [...value].sort();
+      continue;
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Collect all registered schemas from the schema registry, keyed by name.
+ * The registry may expose either a Map or a plain object depending on version.
+ *
+ * @returns {Object<string, object>}
+ */
+function collectRegisteredSchemas() {
+  const collected = {};
+  const candidates = [];
+
+  if (schemaRegistry && typeof schemaRegistry.getAllSchemas === 'function') {
+    candidates.push(schemaRegistry.getAllSchemas());
+  }
+  if (schemaRegistry && typeof schemaRegistry.getSchemas === 'function') {
+    candidates.push(schemaRegistry.getSchemas());
+  }
+  if (schemaRegistry && schemaRegistry.schemas) {
+    candidates.push(schemaRegistry.schemas);
+  }
+
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (candidate instanceof Map) {
+      for (const [name, schema] of candidate.entries()) {
+        if (schema && typeof schema === 'object') {
+          collected[name] = schema;
+        }
+      }
+    } else if (typeof candidate === 'object') {
+      for (const [name, schema] of Object.entries(candidate)) {
+        if (schema && typeof schema === 'object') {
+          collected[name] = schema;
+        }
+      }
+    }
+  }
+
+  return collected;
+}
+
+/**
+ * Merge registered ajv schemas into the OpenAPI spec as reusable components
+ * and attach them to matching operations (body/query/params) where the route
+ * declares a schema name via `x-schema` or `x-request-schema`.
+ *
+ * @param {object} openApiSpec
+ * @returns {object}
+ */
+function attachRegisteredSchemas(openApiSpec) {
+  const registered = collectRegisteredSchemas();
+  const names = Object.keys(registered).sort();
+  if (names.length === 0) {
+    return openApiSpec;
+  }
+
+  openApiSpec.components = openApiSpec.components || {};
+  openApiSpec.components.schemas = openApiSpec.components.schemas || {};
+
+  for (const name of names) {
+    openApiSpec.components.schemas[name] = toOpenApiSchema(registered[name]);
+  }
+
+  const paths = openApiSpec.paths || {};
+  for (const pathKey of Object.keys(paths)) {
+    const pathItem = paths[pathKey];
+    if (!pathItem || typeof pathItem !== 'object') continue;
+    for (const method of Object.keys(pathItem)) {
+      const operation = pathItem[method];
+      if (!operation || typeof operation !== 'object') continue;
+
+      const schemaRefs = operation['x-request-schema'] || operation['x-schema'];
+      if (!schemaRefs || typeof schemaRefs !== 'object') continue;
+
+      const applyRef = (target, schemaName) => {
+        if (!schemaName || !registered[schemaName]) return;
+        target.schema = { $ref: `#/components/schemas/${schemaName}` };
+      };
+
+      if (schemaRefs.body && operation.requestBody && operation.requestBody.content) {
+        for (const mediaType of Object.keys(operation.requestBody.content)) {
+          applyRef(operation.requestBody.content[mediaType], schemaRefs.body);
+        }
+      }
+      if (schemaRefs.query && Array.isArray(operation.parameters)) {
+        for (const param of operation.parameters) {
+          if (param && param.in === 'query') {
+            applyRef(param, schemaRefs.query);
+          }
+        }
+      }
+      if (schemaRefs.params && Array.isArray(operation.parameters)) {
+        for (const param of operation.parameters) {
+          if (param && param.in === 'path') {
+            applyRef(param, schemaRefs.params);
+          }
+        }
+      }
+
+      delete operation['x-request-schema'];
+      delete operation['x-schema'];
+    }
+  }
+
+  return openApiSpec;
+}
 
 /**
  * Convert the generated OpenAPI spec into a Postman collection and write it
@@ -166,14 +331,14 @@ const publicFlag = process.argv.indexOf('--public');
 if (publicFlag !== -1) {
   const output = process.argv[publicFlag + 1];
   if (!output || output.startsWith('-')) throw new Error('Usage: generate-openapi.js --public <output.json>');
-  fs.writeFileSync(output, JSON.stringify(sortObjectKeys(publicSpec), null, 2) + '\n');
+  fs.writeFileSync(output, JSON.stringify(sortObjectKeys(attachRegisteredSchemas(publicSpec)), null, 2) + '\n');
   return;
 }
 
 // Ensure deterministic output by sorting all object keys
 let stableSpec;
 try {
-  stableSpec = sortObjectKeys(spec);
+  stableSpec = sortObjectKeys(attachRegisteredSchemas(spec));
 } catch (err) {
   const location = locateYamlError(err);
   if (location) {

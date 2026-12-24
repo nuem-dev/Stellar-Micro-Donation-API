@@ -8,6 +8,13 @@
  *
  * The signing secret is taken from the authenticated API key's key_secret column.
  * For global enforcement the secret falls back to REQUEST_SIGNING_SECRET env var.
+ *
+ * Replay/nonce protection (Issue #2264):
+ * This module is the canonical replay/nonce middleware for signed requests. It owns
+ * signature verification and delegates nonce replay checks to `utils/nonceStore.js`,
+ * which is the single source of truth for nonce storage. `middleware/replayDetection.js`
+ * is the thin middleware for unsigned replay detection and shares the same nonce store;
+ * no other module should implement its own nonce/replay bookkeeping.
  */
 
 'use strict';

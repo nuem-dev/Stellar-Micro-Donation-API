@@ -33,6 +33,7 @@ const { validateSchema } = require('../middleware/schemaValidation');
 const asyncHandler = require('../utils/asyncHandler');
 const AuditLogService = require('../services/AuditLogService');
 const AuditLogExportService = require('../services/AuditLogExportService');
+const ExportService = require('../services/ExportService');
 const { requestTimeout, TIMEOUTS } = require('../middleware/requestTimeout');
 const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../middleware/payloadSizeLimiter');
 
@@ -217,7 +218,7 @@ router.get('/:id/audit-log', requestTimeout(TIMEOUTS.export), auditExportAccess(
       throw new NotFoundError('API key not found', ERROR_CODES.API_KEY_NOT_FOUND);
     }
 
-    // Initiate export
+    // Initiate export through the shared pipeline (query -> serialise -> storage)
     const result = await AuditLogExportService.initiateExport(apiKeyId, {
       startDate,
       endDate,
@@ -260,9 +261,9 @@ router.get('/:id/audit-log', requestTimeout(TIMEOUTS.export), auditExportAccess(
         data: result
       });
     } else {
-      // For sync exports, return content directly
+      // For sync exports, return content directly (serialised by the shared pipeline)
       setManifestHeaders(res, result.manifest);
-      res.setHeader('Content-Type', format === 'csv' ? 'text/csv' : 'application/json');
+      res.setHeader('Content-Type', ExportService.contentTypeFor(format));
       res.setHeader('Content-Disposition', `attachment; filename="audit-log-${apiKeyId}-${Date.now()}.${format}"`);
       res.send(result.content);
     }
@@ -313,33 +314,24 @@ router.get('/:id/audit-log/export/:exportId/download', auditExportAccess(), expo
       );
     }
 
-    // In production, retrieve from file storage
-    // For now, regenerate the export
+    // Regenerate the export through the shared pipeline (query -> serialise),
+    // applying redaction fresh from the current requester's role/query.
     const exportRecord = await AuditLogExportService.getExportRecord(exportId);
 
-    let logs = await AuditLogExportService.queryAuditLogs(apiKeyId, {
-      startDate: exportRecord.startDate,
-      endDate: exportRecord.endDate,
-      action: exportRecord.actionFilter,
-      limit: 100000
+    const { content, manifest, contentType } = await ExportService.runExport({
+      query: () => AuditLogExportService.queryAuditLogs(apiKeyId, {
+        startDate: exportRecord.startDate,
+        endDate: exportRecord.endDate,
+        action: exportRecord.actionFilter,
+        limit: 100000
+      }),
+      transform: (logs) => AuditLogExportService.applyRedaction(logs, redactFields),
+      format: exportRecord.format,
+      redactFields
     });
 
-    // Apply field redaction (Issue #1547), computed fresh from the current
-    // requester's role/query — not persisted from the original request.
-    logs = AuditLogExportService.applyRedaction(logs, redactFields);
-
-    let content;
-    if (exportRecord.format === AuditLogExportService.EXPORT_FORMAT.CSV) {
-      content = AuditLogExportService.convertToCSV(logs);
-      res.setHeader('Content-Type', 'text/csv');
-    } else {
-      content = AuditLogExportService.convertToJSON(logs);
-      res.setHeader('Content-Type', 'application/json');
-    }
-
-    setManifestHeaders(res, AuditLogExportService.buildManifest({
-      redactedFields: redactFields, recordCount: logs.length, format: exportRecord.format
-    }));
+    setManifestHeaders(res, manifest);
+    res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `attachment; filename="audit-log-${apiKeyId}-${exportId}.${exportRecord.format}"`);
     res.send(content);
   } catch (error) {
@@ -570,7 +562,7 @@ adminRouter.get('/:jobId/download', requireAdmin(), adminExportJobStatusSchema, 
     const { jobId } = req.params;
     const { format } = req.query;
 
-    const result = await AuditLogExportService.getSignedDownloadUrl(jobId, { format });
+    const result = await ExportService.getSignedDownloadUrl(jobId, { format });
 
     if (result.pending) {
       return res.status(202).json({

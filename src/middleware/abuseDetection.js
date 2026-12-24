@@ -16,6 +16,7 @@ function abuseDetectionMiddleware(req, res, next) {
 
   // Track first so the subsequent suspicious check observes this request.
   Promise.resolve(AbuseDetectionService.trackRequest(ip))
+    .then(() => AbuseDetectionService.evaluateRequest(req))
     .then(() => AbuseDetectionService.isSuspicious(ip))
     .then(suspicious => {
       if (!suspicious) {
@@ -52,9 +53,11 @@ function abuseDetectionMiddleware(req, res, next) {
     // Track 4xx and 5xx as potential abuse signals
     if (res.statusCode >= 400) {
       const reason = res.statusCode >= 500 ? 'server_error' : 'client_error';
-      Promise.resolve(AbuseDetectionService.trackFailure(ip, reason)).catch(err => {
-        log.error('ABUSE_DETECTION', 'Track failure failed', { error: err && err.message });
-      });
+      Promise.resolve(AbuseDetectionService.trackFailure(ip, reason))
+        .then(() => AbuseDetectionService.trackResponse(req, res.statusCode))
+        .catch(err => {
+          log.error('ABUSE_DETECTION', 'Track failure failed', { error: err && err.message });
+        });
     }
 
     return originalSend.call(this, data);

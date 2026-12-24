@@ -1,3 +1,4 @@
+const Ajv = require('ajv');
 const { ERROR_CODES } = require('../utils/errors');
 const schemaRegistry = require('./schemaRegistry');
 const {
@@ -9,6 +10,9 @@ const {
   sanitizeMarkup,
   stripHtmlTags,
 } = require('../utils/sanitizer');
+const { isValidStellarAddress } = require('../utils/validators');
+const { validateMemo } = require('../utils/memoValidator');
+const { validateAmount } = require('../utils/donationValidator');
 
 const {
   formatTypeError,
@@ -24,6 +28,182 @@ const {
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// ---------------------------------------------------------------------------
+// Ajv instance: single schema validator for the whole application.
+// Domain validators are exposed as custom formats/keywords so that schemas
+// registered in schemaRegistry can express them declaratively.
+// ---------------------------------------------------------------------------
+const ajv = new Ajv({
+  allErrors: true,
+  coerceTypes: false,
+  useDefaults: true,
+  removeAdditional: false,
+  strict: false,
+});
+
+ajv.addFormat('stellar-address', {
+  type: 'string',
+  validate: (value) => {
+    try {
+      return isValidStellarAddress(value) === true;
+    } catch (_) {
+      return false;
+    }
+  },
+});
+
+ajv.addFormat('memo', {
+  type: 'string',
+  validate: (value) => {
+    try {
+      const result = validateMemo(value);
+      return result === true || (result && result.valid === true);
+    } catch (_) {
+      return false;
+    }
+  },
+});
+
+ajv.addFormat('amount', {
+  type: 'string',
+  validate: (value) => {
+    try {
+      const result = validateAmount(value);
+      return result === true || (result && result.valid === true);
+    } catch (_) {
+      return false;
+    }
+  },
+});
+
+ajv.addKeyword({
+  keyword: 'isStellarAddress',
+  type: 'string',
+  validate: (_schema, value) => {
+    try {
+      return isValidStellarAddress(value) === true;
+    } catch (_) {
+      return false;
+    }
+  },
+  errors: false,
+});
+
+ajv.addKeyword({
+  keyword: 'isMemo',
+  type: 'string',
+  validate: (_schema, value) => {
+    try {
+      const result = validateMemo(value);
+      return result === true || (result && result.valid === true);
+    } catch (_) {
+      return false;
+    }
+  },
+  errors: false,
+});
+
+ajv.addKeyword({
+  keyword: 'isAmount',
+  type: 'string',
+  validate: (_schema, value) => {
+    try {
+      const result = validateAmount(value);
+      return result === true || (result && result.valid === true);
+    } catch (_) {
+      return false;
+    }
+  },
+  errors: false,
+});
+
+const compiledSchemaCache = new WeakMap();
+
+function compileAjvSchema(schema) {
+  if (!schema || typeof schema !== 'object') return null;
+  if (compiledSchemaCache.has(schema)) return compiledSchemaCache.get(schema);
+  let compiled = null;
+  try {
+    compiled = ajv.compile(schema);
+  } catch (_) {
+    compiled = null;
+  }
+  compiledSchemaCache.set(schema, compiled);
+  return compiled;
+}
+
+/**
+ * Translate ajv errors into the shared validation error envelope entries.
+ * @param {Array} ajvErrors
+ * @param {string} segmentName
+ * @returns {Array}
+ */
+function formatAjvErrors(ajvErrors, segmentName) {
+  const errors = [];
+  for (const err of ajvErrors || []) {
+    const path = err.instancePath
+      ? `${segmentName}${err.instancePath.replace(/\//g, '.')}`
+      : `${segmentName}${err.params && err.params.missingProperty ? `.${err.params.missingProperty}` : ''}`;
+    const fieldPath = path.replace(/\.\./g, '.');
+
+    switch (err.keyword) {
+    case 'required':
+      errors.push(formatRequiredError(fieldPath, {}));
+      break;
+    case 'type':
+      errors.push(formatTypeError(fieldPath, err.data, [err.params.type], {}));
+      break;
+    case 'enum':
+      errors.push(formatEnumError(fieldPath, err.data, err.params.allowedValues || []));
+      break;
+    case 'minLength':
+    case 'maxLength':
+      errors.push(formatLengthError(fieldPath, err.data, err.params.limit));
+      break;
+    case 'minimum':
+    case 'maximum':
+    case 'exclusiveMinimum':
+    case 'exclusiveMaximum':
+      errors.push(formatRangeError(fieldPath, err.data, err.params.limit));
+      break;
+    case 'pattern':
+      errors.push(formatPatternError(fieldPath, err.data, err.params.pattern, {}));
+      break;
+    case 'format':
+    case 'isStellarAddress':
+    case 'isMemo':
+    case 'isAmount':
+      errors.push(formatCustomError(fieldPath, err.data, err.message || 'Invalid value'));
+      break;
+    default:
+      errors.push(formatCustomError(fieldPath, err.data, err.message || 'Invalid value'));
+      break;
+    }
+  }
+  return errors;
+}
+
+/**
+ * Validate a segment using an ajv JSON schema when available, falling back to
+ * the legacy field-rules validator for schemas that have not been migrated.
+ * @param {*} data
+ * @param {Object} segmentSchema
+ * @param {string} segmentName
+ * @returns {Array} validation errors
+ */
+function validateSegmentWithAjv(data, segmentSchema, segmentName) {
+  const jsonSchema = segmentSchema && (segmentSchema.jsonSchema || segmentSchema.schema);
+  if (jsonSchema) {
+    const compiled = compileAjvSchema(jsonSchema);
+    if (compiled) {
+      const valid = compiled(data);
+      if (valid) return [];
+      return formatAjvErrors(compiled.errors, segmentName);
+    }
+  }
+  return validateSegment(data, segmentSchema, segmentName);
 }
 
 function getValueType(value) {
@@ -409,15 +589,15 @@ function validateSchema(schemaOrKey, versions, options) {
     const allErrors = [];
 
     if (schemaToUse.body) {
-      allErrors.push(...validateSegment(req.body ?? {}, schemaToUse.body, 'body'));
+      allErrors.push(...validateSegmentWithAjv(req.body ?? {}, schemaToUse.body, 'body'));
     }
 
     if (schemaToUse.query) {
-      allErrors.push(...validateSegment(req.query ?? {}, schemaToUse.query, 'query'));
+      allErrors.push(...validateSegmentWithAjv(req.query ?? {}, schemaToUse.query, 'query'));
     }
 
     if (schemaToUse.params) {
-      allErrors.push(...validateSegment(req.params ?? {}, schemaToUse.params, 'params'));
+      allErrors.push(...validateSegmentWithAjv(req.params ?? {}, schemaToUse.params, 'params'));
     }
 
     if (allErrors.length === 0) {
@@ -455,5 +635,8 @@ function validateSchema(schemaOrKey, versions, options) {
 
 module.exports = {
   validateSchema,
+  ajv,
+  compileAjvSchema,
+  formatAjvErrors,
 };
 

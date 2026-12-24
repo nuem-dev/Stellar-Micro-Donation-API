@@ -1,48 +1,10 @@
 const Transaction = require('../models/transaction');
-const Cache = require('../utils/cache');
-const {
-  leaderboardComputeDuration,
-  recordLeaderboardCacheHit,
-  recordLeaderboardCacheMiss,
-} = require('../utils/metrics');
-
-const STROOPS_PER_XLM = 10_000_000n;
-
-/** Convert an XLM float amount from the in-memory store to BigInt stroops. */
-function toStroops(xlmAmount) {
-  return BigInt(Math.round(Number(xlmAmount) * Number(STROOPS_PER_XLM)));
-}
-
-/**
- * Get configured leaderboard cache TTL in milliseconds (default: 60 seconds)
- * Configurable via LEADERBOARD_CACHE_TTL_SECONDS environment variable.
- */
-function getLeaderboardCacheTtlMs() {
-  const seconds = parseInt(process.env.LEADERBOARD_CACHE_TTL_SECONDS, 10);
-  if (Number.isFinite(seconds) && seconds > 0) {
-    return seconds * 1000;
-  }
-  return 60_000;
-}
+const AggregationService = require('./AggregationService');
 
 /**
  * Default number of top entries to return
  */
 const DEFAULT_TOP_N = 10;
-
-/**
- * Attach a non-enumerable `cachedAt` timestamp to a leaderboard array so
- * callers can report freshness without changing the array's JSON shape
- * (existing consumers index/iterate it as a plain array of entries).
- *
- * @param {Array} leaderboard
- * @param {string} cachedAt - ISO 8601 timestamp of when the data was computed.
- * @returns {Array} The same array, with `cachedAt` attached.
- */
-function withCacheMeta(leaderboard, cachedAt) {
-  Object.defineProperty(leaderboard, 'cachedAt', { value: cachedAt, enumerable: false });
-  return leaderboard;
-}
 
 class StatsService {
   /**
@@ -405,28 +367,7 @@ class StatsService {
    * @returns {Object} { startDate, endDate }
    */
   static getDateRangeForPeriod(period) {
-    const { startOfUtcDay, addUtcDays, addUtcMonths } = require('../utils/timeWindows');
-    const now = new Date();
-    const endDate = new Date(now);
-    let startDate;
-
-    switch (period) {
-      case 'daily':
-        startDate = startOfUtcDay(now);
-        break;
-      case 'weekly':
-        startDate = addUtcDays(now, -7);
-        break;
-      case 'monthly':
-        startDate = addUtcMonths(now, -1);
-        break;
-      case 'all':
-      default:
-        // Return epoch for 'all' - will be handled separately
-        return { startDate: null, endDate: null };
-    }
-
-    return { startDate, endDate };
+    return AggregationService.getDateRangeForPeriod(period);
   }
 
   /**
@@ -436,77 +377,7 @@ class StatsService {
    * @returns {Array} Array of donor leaderboard entries
    */
   static getDonorLeaderboard(period = 'all', limit = DEFAULT_TOP_N) {
-    const cacheKey = `leaderboard:donors:${period}:${limit}`;
-
-    // Check cache
-    const cached = Cache.get(cacheKey);
-    if (cached) {
-      recordLeaderboardCacheHit();
-      return cached;
-    }
-    recordLeaderboardCacheMiss();
-    const computeTimer = leaderboardComputeDuration.startTimer();
-
-    let transactions;
-    const { startDate, endDate } = this.getDateRangeForPeriod(period);
-
-    if (period === 'all') {
-      // For 'all' period, get all transactions
-      transactions = Transaction.loadTransactions();
-    } else {
-      transactions = Transaction.getByDateRange(startDate, endDate);
-    }
-
-    // Filter confirmed transactions only
-    const confirmedTransactions = transactions.filter(t =>
-      t.status === 'confirmed' || t.status === 'COMPLETED'
-    );
-
-    // Aggregate by donor using BigInt stroops to avoid precision loss
-    const donorMap = new Map();
-    confirmedTransactions.forEach(tx => {
-      const donor = tx.donor || 'Anonymous';
-      if (!donorMap.has(donor)) {
-        donorMap.set(donor, {
-          rank: 0,
-          donor,
-          totalDonatedStroops: 0n,
-          donationCount: 0,
-          lastDonationAt: null,
-          period
-        });
-      }
-
-      const donorEntry = donorMap.get(donor);
-      donorEntry.totalDonatedStroops += toStroops(tx.amount);
-      donorEntry.donationCount += 1;
-
-      const txDate = new Date(tx.timestamp);
-      if (!donorEntry.lastDonationAt || txDate > new Date(donorEntry.lastDonationAt)) {
-        donorEntry.lastDonationAt = tx.timestamp;
-      }
-    });
-
-    // Sort by total donated (descending) and assign ranks; output stroops as string
-    const leaderboard = Array.from(donorMap.values())
-      .sort((a, b) => (a.totalDonatedStroops > b.totalDonatedStroops ? -1 : a.totalDonatedStroops < b.totalDonatedStroops ? 1 : 0))
-      .slice(0, limit)
-      .map((entry, index) => ({
-        rank: index + 1,
-        donor: entry.donor,
-        totalDonated: entry.totalDonatedStroops.toString(),
-        donationCount: entry.donationCount,
-        lastDonationAt: entry.lastDonationAt,
-        period: entry.period,
-      }));
-
-    computeTimer();
-    withCacheMeta(leaderboard, new Date().toISOString());
-
-    // Cache the result
-    Cache.set(cacheKey, leaderboard, getLeaderboardCacheTtlMs());
-
-    return leaderboard;
+    return AggregationService.getDonorLeaderboard(period, limit);
   }
 
   /**
@@ -516,77 +387,7 @@ class StatsService {
    * @returns {Array} Array of recipient leaderboard entries
    */
   static getRecipientLeaderboard(period = 'all', limit = DEFAULT_TOP_N) {
-    const cacheKey = `leaderboard:recipients:${period}:${limit}`;
-
-    // Check cache
-    const cached = Cache.get(cacheKey);
-    if (cached) {
-      recordLeaderboardCacheHit();
-      return cached;
-    }
-    recordLeaderboardCacheMiss();
-    const computeTimer = leaderboardComputeDuration.startTimer();
-
-    let transactions;
-    const { startDate, endDate } = this.getDateRangeForPeriod(period);
-
-    if (period === 'all') {
-      // For 'all' period, get all transactions
-      transactions = Transaction.loadTransactions();
-    } else {
-      transactions = Transaction.getByDateRange(startDate, endDate);
-    }
-
-    // Filter confirmed transactions only
-    const confirmedTransactions = transactions.filter(t => 
-      t.status === 'confirmed' || t.status === 'COMPLETED'
-    );
-
-    // Aggregate by recipient using BigInt stroops to avoid precision loss
-    const recipientMap = new Map();
-    confirmedTransactions.forEach(tx => {
-      const recipient = tx.recipient || 'Unknown';
-      if (!recipientMap.has(recipient)) {
-        recipientMap.set(recipient, {
-          rank: 0,
-          recipient,
-          totalReceivedStroops: 0n,
-          donationCount: 0,
-          lastReceivedAt: null,
-          period
-        });
-      }
-
-      const recipientEntry = recipientMap.get(recipient);
-      recipientEntry.totalReceivedStroops += toStroops(tx.amount);
-      recipientEntry.donationCount += 1;
-
-      const txDate = new Date(tx.timestamp);
-      if (!recipientEntry.lastReceivedAt || txDate > new Date(recipientEntry.lastReceivedAt)) {
-        recipientEntry.lastReceivedAt = tx.timestamp;
-      }
-    });
-
-    // Sort by total received (descending) and assign ranks; output stroops as string
-    const leaderboard = Array.from(recipientMap.values())
-      .sort((a, b) => (a.totalReceivedStroops > b.totalReceivedStroops ? -1 : a.totalReceivedStroops < b.totalReceivedStroops ? 1 : 0))
-      .slice(0, limit)
-      .map((entry, index) => ({
-        rank: index + 1,
-        recipient: entry.recipient,
-        totalReceived: entry.totalReceivedStroops.toString(),
-        donationCount: entry.donationCount,
-        lastReceivedAt: entry.lastReceivedAt,
-        period: entry.period,
-      }));
-
-    computeTimer();
-    withCacheMeta(leaderboard, new Date().toISOString());
-
-    // Cache the result
-    Cache.set(cacheKey, leaderboard, getLeaderboardCacheTtlMs());
-
-    return leaderboard;
+    return AggregationService.getRecipientLeaderboard(period, limit);
   }
 
   /**
@@ -594,20 +395,20 @@ class StatsService {
    * @param {string} [donor] - Optional donor identifier
    */
   static invalidateLeaderboardCache(donor = null) {
-    Cache.clearPrefix('leaderboard:');
+    AggregationService.invalidateLeaderboardCache(donor);
   }
 
   /**
    * Full cache invalidation (used for bulk imports or admin corrections)
    */
   static invalidateFullCache() {
-    Cache.clearPrefix('leaderboard:');
+    AggregationService.invalidateFullCache();
   }
 }
 
 Object.defineProperty(StatsService, 'LEADERBOARD_CACHE_TTL_MS', {
   get() {
-    return getLeaderboardCacheTtlMs();
+    return AggregationService.getLeaderboardCacheTtlMs();
   },
   configurable: true,
 });

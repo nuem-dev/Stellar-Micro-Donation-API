@@ -13,6 +13,7 @@ const Database = require('../utils/database');
 const { NotFoundError, ValidationError, ERROR_CODES } = require('../utils/errors');
 const log = require('../utils/log');
 const { toStroops } = require('../utils/money');
+const AggregationService = require('./AggregationService');
 
 /**
  * UN Sustainable Development Goals — 17 SDGs with codes and descriptions.
@@ -330,18 +331,32 @@ class ImpactMetricService {
    * @returns {Promise<{campaign_id: number, total_donated: number, impact: Array}>}
    *   Aggregate impact summary
    */
-  static async calculateCampaignImpact(campaign_id) {
-    const campaign = await Database.get('SELECT id, current_amount FROM campaigns WHERE id = ?', [campaign_id]);
+  static async calculateCampaignImpact(campaign_id, options = {}) {
+    const campaign = await Database.get('SELECT id FROM campaigns WHERE id = ?', [campaign_id]);
     if (!campaign) {
       throw new NotFoundError('Campaign not found', ERROR_CODES.NOT_FOUND);
     }
 
-    const totalDonated = campaign.current_amount || 0;
+    // Delegate to the shared aggregation module so impact totals match the
+    // stats and leaderboard endpoints for the same (UTC) time window.
+    const window = AggregationService.resolveTimeWindow(options);
+    const totals = await AggregationService.getDonationTotals({
+      campaignId: campaign_id,
+      startDate: window.startDate,
+      endDate: window.endDate,
+    });
+
+    const totalDonated = totals.totalAmount;
     const impact = await this.calculateDonationImpact(totalDonated, campaign_id);
 
     return {
       campaign_id,
       total_donated: totalDonated,
+      donation_count: totals.donationCount,
+      window: {
+        startDate: window.startDate,
+        endDate: window.endDate,
+      },
       impact,
     };
   }

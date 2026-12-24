@@ -11,6 +11,9 @@
 // cache-bound: schemas registered by application modules.
 const schemaRegistry = new Map();
 
+// cache-bound: ajv route schemas (body/query/params) keyed by route identifier.
+const routeSchemaRegistry = new Map();
+
 /**
  * Register a schema with multiple versions in the central registry.
  * 
@@ -322,10 +325,150 @@ registerSchema('createWallet', {
   }
 });
 
+// ─── AJV Route Schema Registry ────────────────────────────────────────────────
+
+/**
+ * Register an ajv-compatible schema set for a route.
+ *
+ * @param {string} routeKey Unique route identifier (e.g. 'GET /api/v1/contract-events').
+ * @param {Object} schemas  Object with optional `body`, `query` and `params` ajv schemas.
+ * @param {Object} [options] Optional metadata (e.g. `{ description, tags }`).
+ */
+function registerRouteSchema(routeKey, schemas = {}, options = {}) {
+  if (!routeKey || typeof routeKey !== 'string') {
+    throw new Error('registerRouteSchema requires a non-empty routeKey string');
+  }
+
+  const normalized = {};
+  for (const part of ['body', 'query', 'params']) {
+    if (schemas[part] && typeof schemas[part] === 'object') {
+      normalized[part] = schemas[part];
+    }
+  }
+
+  routeSchemaRegistry.set(routeKey, {
+    routeKey,
+    schemas: normalized,
+    description: options.description || null,
+    tags: Array.isArray(options.tags) ? options.tags : [],
+    registeredAt: new Date().toISOString()
+  });
+}
+
+/**
+ * Retrieve the ajv schema set registered for a route.
+ *
+ * @param {string} routeKey Route identifier.
+ * @returns {Object|null} Registered entry or null when not found.
+ */
+function getRouteSchema(routeKey) {
+  return routeSchemaRegistry.get(routeKey) || null;
+}
+
+/**
+ * Return all registered route schemas. Used by the OpenAPI generator.
+ *
+ * @returns {Array<Object>} Array of registered route schema entries.
+ */
+function getAllRouteSchemas() {
+  return Array.from(routeSchemaRegistry.values());
+}
+
+/**
+ * Return the ajv schema for a specific route part ('body' | 'query' | 'params').
+ *
+ * @param {string} routeKey Route identifier.
+ * @param {string} part     One of 'body', 'query', 'params'.
+ * @returns {Object|null} The ajv schema or null.
+ */
+function getRoutePartSchema(routeKey, part) {
+  const entry = routeSchemaRegistry.get(routeKey);
+  if (!entry) return null;
+  return entry.schemas[part] || null;
+}
+
+// ─── Built-in AJV Route Schemas ───────────────────────────────────────────────
+
+registerRouteSchema('GET /api/v1/contract-events', {
+  query: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      limit: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 100,
+        default: 20,
+        description: 'Maximum number of contract events to return'
+      },
+      offset: {
+        type: 'integer',
+        minimum: 0,
+        default: 0,
+        description: 'Number of contract events to skip'
+      },
+      contractId: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 128,
+        description: 'Filter by contract identifier'
+      },
+      eventType: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 64,
+        description: 'Filter by contract event type'
+      }
+    }
+  }
+}, { description: 'List contract events', tags: ['contracts'] });
+
+registerRouteSchema('GET /api/v1/transactions', {
+  query: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      limit: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 100,
+        default: 20,
+        description: 'Maximum number of transactions to return'
+      },
+      offset: {
+        type: 'integer',
+        minimum: 0,
+        default: 0,
+        description: 'Number of transactions to skip'
+      },
+      minAmount: {
+        type: 'number',
+        minimum: 0,
+        description: 'Minimum transaction amount filter'
+      },
+      maxAmount: {
+        type: 'number',
+        minimum: 0,
+        description: 'Maximum transaction amount filter'
+      },
+      status: {
+        type: 'string',
+        enum: ['pending', 'completed', 'failed'],
+        description: 'Filter by transaction status'
+      }
+    }
+  }
+}, { description: 'List transactions', tags: ['transactions'] });
+
 module.exports = {
   registerSchema,
   getSchema,
   applyTransformations,
   TRANSFORMATION_TABLE,
   schemaRegistry,
+  registerRouteSchema,
+  getRouteSchema,
+  getAllRouteSchemas,
+  getRoutePartSchema,
+  routeSchemaRegistry,
 };

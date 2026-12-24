@@ -12,6 +12,7 @@
 const Transaction = require('../models/transaction');
 const { generatePseudonymousId, isPseudonymousId } = require('../utils/anonymization');
 const { toStroops, fromStroops, addStroops } = require('../utils/money');
+const AggregationService = require('./AggregationService');
 
 class StatsService {
   /**
@@ -46,40 +47,11 @@ class StatsService {
    * @returns {Array} Array of daily stats with date and total volume
    */
   static getDailyStats(startDate, endDate, timezone = 'UTC', isAdmin = false) {
-    const transactions = Transaction.getByDateRange(startDate, endDate);
-    const dailyMap = new Map();
-
-    transactions.forEach(tx => {
-      const date = new Date(tx.timestamp);
-      const dateKey = this.getDateKeyInTimezone(date, timezone);
-      
-      if (!dailyMap.has(dateKey)) {
-        dailyMap.set(dateKey, {
-          date: dateKey,
-          _totalVolumeStroops: 0n,
-          transactionCount: 0,
-          transactions: []
-        });
-      }
-
-      const dayStats = dailyMap.get(dateKey);
-      dayStats._totalVolumeStroops = addStroops(dayStats._totalVolumeStroops, toStroops(tx.amount || 0));
-      dayStats.transactionCount += 1;
-      dayStats.transactions.push({
-        id: tx.id,
-        amount: tx.amount,
-        donor: this.getDisplayKey(tx.donor, tx.anonymous, isAdmin),
-        recipient: this.getDisplayKey(tx.recipient, false, isAdmin),
-        timestamp: tx.timestamp
-      });
+    return AggregationService.getDailyStats(startDate, endDate, {
+      timezone,
+      isAdmin,
+      getDisplayKey: (key, isAnonymous) => this.getDisplayKey(key, isAnonymous, isAdmin),
     });
-
-    return Array.from(dailyMap.values())
-      .sort((a, b) => new Date(a.date) - new Date(b.date))
-      .map(d => {
-        const { _totalVolumeStroops, ...rest } = d;
-        return { ...rest, totalVolume: fromStroops(_totalVolumeStroops) };
-      });
   }
 
   /**
@@ -90,47 +62,10 @@ class StatsService {
    * @returns {Array} Array of weekly stats with week number and total volume
    */
   static getWeeklyStats(startDate, endDate, isAdmin = false) {
-    const transactions = Transaction.getByDateRange(startDate, endDate);
-    const weeklyMap = new Map();
-
-    transactions.forEach(tx => {
-      const date = new Date(tx.timestamp);
-      const weekKey = this.getWeekKey(date);
-      const mapKey = weekKey.key;
-      
-      if (!weeklyMap.has(mapKey)) {
-        weeklyMap.set(mapKey, {
-          week: weekKey.week,
-          year: weekKey.year,
-          weekStart: weekKey.weekStart,
-          weekEnd: weekKey.weekEnd,
-          _totalVolumeStroops: 0n,
-          transactionCount: 0,
-          transactions: []
-        });
-      }
-
-      const weekStats = weeklyMap.get(mapKey);
-      weekStats._totalVolumeStroops = addStroops(weekStats._totalVolumeStroops, toStroops(tx.amount || 0));
-      weekStats.transactionCount += 1;
-      weekStats.transactions.push({
-        id: tx.id,
-        amount: tx.amount,
-        donor: this.getDisplayKey(tx.donor, tx.anonymous, isAdmin),
-        recipient: this.getDisplayKey(tx.recipient, false, isAdmin),
-        timestamp: tx.timestamp
-      });
+    return AggregationService.getWeeklyStats(startDate, endDate, {
+      isAdmin,
+      getDisplayKey: (key, isAnonymous) => this.getDisplayKey(key, isAnonymous, isAdmin),
     });
-
-    return Array.from(weeklyMap.values())
-      .sort((a, b) => {
-        if (a.year !== b.year) return a.year - b.year;
-        return a.week - b.week;
-      })
-      .map(w => {
-        const { _totalVolumeStroops, ...rest } = w;
-        return { ...rest, totalVolume: fromStroops(_totalVolumeStroops) };
-      });
   }
 
   /**
@@ -140,42 +75,7 @@ class StatsService {
    * @returns {Object} Summary stats
    */
   static getSummaryStats(startDate, endDate) {
-    const transactions = Transaction.getByDateRange(startDate, endDate);
-    
-    const summary = {
-      totalVolume: '0.0000000',
-      totalTransactions: transactions.length,
-      averageTransactionAmount: '0.0000000',
-      maxTransactionAmount: '0.0000000',
-      minTransactionAmount: '0.0000000',
-      dateRange: {
-        start: startDate.toISOString(),
-        end: endDate.toISOString()
-      }
-    };
-
-    if (transactions.length === 0) {
-      return summary;
-    }
-
-    let totalStroops = 0n;
-    let maxStroops = 0n;
-    let minStroops = null;
-
-    transactions.forEach(tx => {
-      const s = toStroops(tx.amount || 0);
-      totalStroops += s;
-      if (s > maxStroops) maxStroops = s;
-      if (minStroops === null || s < minStroops) minStroops = s;
-    });
-
-    summary.totalVolume = fromStroops(totalStroops);
-    summary.maxTransactionAmount = fromStroops(maxStroops);
-    summary.minTransactionAmount = fromStroops(minStroops ?? 0n);
-    // average: integer division (floor)
-    summary.averageTransactionAmount = fromStroops(totalStroops / BigInt(transactions.length));
-
-    return summary;
+    return AggregationService.getSummaryStats(startDate, endDate);
   }
 
   /**
@@ -190,37 +90,7 @@ class StatsService {
    * @returns {Promise<Array>} Array of donor stats sorted by total volume
    */
   static async getDonorStats(startDate, endDate, isAdmin = false, limit = null, offset = 0) {
-    const Database = require('../utils/database');
-
-    let sql = `
-      SELECT
-        json_extract(data, '$.donor') AS donor,
-        COUNT(*) AS donationCount,
-        SUM(CAST(json_extract(data, '$.amount') AS REAL)) AS totalDonatedAmount
-      FROM donations_store
-      WHERE
-        timestamp >= ? AND
-        timestamp < ? AND
-        json_extract(data, '$.anonymous') != 1 AND
-        deleted_at IS NULL
-      GROUP BY json_extract(data, '$.donor')
-      ORDER BY totalDonatedAmount DESC
-    `;
-
-    const params = [startDate.toISOString(), endDate.toISOString()];
-
-    if (limit !== null) {
-      sql += ` LIMIT ? OFFSET ?`;
-      params.push(limit, offset);
-    }
-
-    const rows = await Database.all(sql, params);
-
-    return rows.map(row => ({
-      donor: row.donor || 'Anonymous',
-      totalDonated: (row.totalDonatedAmount || 0).toFixed(7),
-      donationCount: row.donationCount
-    }));
+    return AggregationService.getDonorStats(startDate, endDate, { limit, offset });
   }
 
   /**
@@ -233,36 +103,7 @@ class StatsService {
    * @returns {Promise<Array>} Array of recipient stats sorted by total received
    */
   static async getRecipientStats(startDate, endDate, isAdmin = false, limit = null, offset = 0) {
-    const Database = require('../utils/database');
-
-    let sql = `
-      SELECT
-        json_extract(data, '$.recipient') AS recipient,
-        COUNT(*) AS donationCount,
-        SUM(CAST(json_extract(data, '$.amount') AS REAL)) AS totalReceivedAmount
-      FROM donations_store
-      WHERE
-        timestamp >= ? AND
-        timestamp < ? AND
-        deleted_at IS NULL
-      GROUP BY json_extract(data, '$.recipient')
-      ORDER BY totalReceivedAmount DESC
-    `;
-
-    const params = [startDate.toISOString(), endDate.toISOString()];
-
-    if (limit !== null) {
-      sql += ` LIMIT ? OFFSET ?`;
-      params.push(limit, offset);
-    }
-
-    const rows = await Database.all(sql, params);
-
-    return rows.map(row => ({
-      recipient: row.recipient || 'Unknown',
-      totalReceived: (row.totalReceivedAmount || 0).toFixed(7),
-      donationCount: row.donationCount
-    }));
+    return AggregationService.getRecipientStats(startDate, endDate, { limit, offset });
   }
 
   /**
@@ -272,35 +113,12 @@ class StatsService {
    * @returns {Array} Array of tag stats sorted by total donated
    */
   static getTagStats(startDate, endDate) {
-    const transactions = Transaction.getByDateRange(startDate, endDate);
-    const tagMap = new Map();
-
-    transactions.forEach(tx => {
-      if (!tx.tags || !Array.isArray(tx.tags)) return;
-      
-      tx.tags.forEach(tag => {
-        if (!tagMap.has(tag)) {
-          tagMap.set(tag, {
-            tag,
-            totalDonated: 0,
-            donationCount: 0
-          });
-        }
-        
-        const tagStats = tagMap.get(tag);
-        tagStats.totalDonated += parseFloat(tx.amount) || 0;
-        tagStats.donationCount += 1;
-      });
-    });
-
-    return Array.from(tagMap.values()).sort((a, b) => 
-      b.totalDonated - a.totalDonated
-    );
+    return AggregationService.getTagStats(startDate, endDate);
   }
 
   // Helper methods
   static getDateKey(date) {
-    return date.toISOString().split('T')[0];
+    return AggregationService.getDateKey(date);
   }
 
   /**
@@ -311,41 +129,11 @@ class StatsService {
    * @returns {string} YYYY-MM-DD
    */
   static getDateKeyInTimezone(date, timezone = 'UTC') {
-    try {
-      // en-CA formats as YYYY-MM-DD
-      return new Intl.DateTimeFormat('en-CA', {
-        timeZone: timezone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(date);
-    } catch (_) {
-      return this.getDateKey(date);
-    }
+    return AggregationService.getDateKeyInTimezone(date, timezone);
   }
 
   static getWeekKey(date) {
-    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-    const dayNum = d.getUTCDay() || 7;
-    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
-    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
-    const weekStart = new Date(yearStart);
-    weekStart.setUTCDate(yearStart.getUTCDate() - yearStart.getUTCDay() + 1);
-    const diff = d - weekStart;
-    const week = Math.floor(diff / (7 * 24 * 60 * 60 * 1000)) + 1;
-    
-    const weekStartDate = new Date(weekStart);
-    weekStartDate.setUTCDate(weekStart.getUTCDate() + (week - 1) * 7);
-    const weekEndDate = new Date(weekStartDate);
-    weekEndDate.setUTCDate(weekStartDate.getUTCDate() + 6);
-
-    return {
-      key: `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`,
-      week,
-      year: d.getUTCFullYear(),
-      weekStart: weekStartDate.toISOString().split('T')[0],
-      weekEnd: weekEndDate.toISOString().split('T')[0]
-    };
+    return AggregationService.getWeekKey(date);
   }
 
   /**
@@ -357,66 +145,7 @@ class StatsService {
    * @returns {Object} Analytics fee summary with per-asset breakdown
    */
   static getAnalyticsFeeStats(startDate, endDate) {
-    const transactions = Transaction.getByDateRange(startDate, endDate);
-    const byAsset = {};
-
-    transactions.forEach(tx => {
-      const asset = tx.asset || tx.assetCode || 'XLM';
-      const amountStroops = toStroops(tx.amount || 0);
-      const feeStroops = toStroops(tx.analyticsFee || 0);
-      const xlmRate = parseFloat(tx.xlmRate) || (asset === 'XLM' ? 1 : 0);
-
-      if (!byAsset[asset]) {
-        byAsset[asset] = {
-          asset,
-          _totalFeesStroops: 0n,
-          _totalVolumeStroops: 0n,
-          _totalFeesInXLMStroops: 0n,
-          transactionCount: 0,
-        };
-      }
-
-      byAsset[asset]._totalFeesStroops += feeStroops;
-      byAsset[asset]._totalVolumeStroops += amountStroops;
-      byAsset[asset].transactionCount += 1;
-      // For non-XLM, convert fee to XLM stroops using stored rate
-      const feeInXLMStroops = asset === 'XLM' ? feeStroops : BigInt(Math.floor(Number(feeStroops) * xlmRate));
-      byAsset[asset]._totalFeesInXLMStroops += feeInXLMStroops;
-
-    });
-
-    const feesByAsset = Object.values(byAsset).map(a => {
-      const { _totalFeesStroops, _totalVolumeStroops, _totalFeesInXLMStroops, ...rest } = a;
-      const volStroops = _totalVolumeStroops;
-      return {
-        ...rest,
-        totalFees: fromStroops(_totalFeesStroops),
-        totalVolume: fromStroops(_totalVolumeStroops),
-        totalFeesInXLM: fromStroops(_totalFeesInXLMStroops),
-        effectiveFeePercentage: volStroops > 0n
-          ? Number(_totalFeesStroops * 10000n / volStroops) / 100
-          : 0,
-      };
-    });
-
-    const totalInXLMStroops = feesByAsset.reduce((s, a) => s + toStroops(a.totalFeesInXLM), 0n);
-    const totalInXLM = fromStroops(totalInXLMStroops);
-    const totalTransactions = transactions.length;
-    const _totalFeesXLM = feesByAsset.find(a => a.asset === 'XLM');
-
-    return {
-      feesByAsset,
-      totalInXLM,
-      transactionCount: totalTransactions,
-      averageFeePerTransactionXLM: totalTransactions > 0
-        ? fromStroops(totalInXLMStroops / BigInt(totalTransactions))
-        : '0.0000000',
-      dateRange: {
-        start: startDate.toISOString(),
-        end: endDate.toISOString(),
-      },
-      note: 'totalInXLM uses exchange rates stored at transaction time; non-XLM assets with no rate are excluded from totalInXLM',
-    };
+    return AggregationService.getAnalyticsFeeStats(startDate, endDate);
   }
   /**
    * Get wallet donation analytics
@@ -427,70 +156,10 @@ class StatsService {
    * @returns {Object} Wallet analytics with totals sent, received, and donation count
    */
   static getWalletAnalytics(walletAddress, startDate = null, endDate = null, isAdmin = false) {
-    let transactions;
-
-    if (startDate && endDate) {
-      transactions = Transaction.getByDateRange(startDate, endDate);
-    } else {
-      transactions = Transaction.loadTransactions();
-    }
-
-    const analytics = {
-      walletAddress,
-      totalSent: '0.0000000',
-      totalReceived: '0.0000000',
-      donationCount: 0,
-      sentCount: 0,
-      receivedCount: 0,
-      sentTransactions: [],
-      receivedTransactions: []
-    };
-
-    if (startDate && endDate) {
-      analytics.dateRange = {
-        start: startDate.toISOString(),
-        end: endDate.toISOString()
-      };
-    } else {
-      analytics.dateRange = 'lifetime';
-    }
-
-    let sentStroops = 0n;
-    let receivedStroops = 0n;
-
-    transactions.forEach(tx => {
-      const s = toStroops(tx.amount || 0);
-
-      if (tx.donor === walletAddress) {
-        sentStroops += s;
-        analytics.sentCount += 1;
-        analytics.sentTransactions.push({
-          id: tx.id,
-          amount: tx.amount,
-          recipient: this.getDisplayKey(tx.recipient, false, isAdmin),
-          timestamp: tx.timestamp,
-          status: tx.status
-        });
-      }
-
-      if (tx.recipient === walletAddress) {
-        receivedStroops += s;
-        analytics.receivedCount += 1;
-        analytics.receivedTransactions.push({
-          id: tx.id,
-          amount: tx.amount,
-          donor: this.getDisplayKey(tx.donor, tx.anonymous, isAdmin),
-          timestamp: tx.timestamp,
-          status: tx.status
-        });
-      }
+    return AggregationService.getWalletAnalytics(walletAddress, startDate, endDate, {
+      isAdmin,
+      getDisplayKey: (key, isAnonymous) => this.getDisplayKey(key, isAnonymous, isAdmin),
     });
-
-    analytics.totalSent = fromStroops(sentStroops);
-    analytics.totalReceived = fromStroops(receivedStroops);
-    analytics.donationCount = analytics.sentCount + analytics.receivedCount;
-
-    return analytics;
   }
 
   /**
@@ -498,13 +167,7 @@ class StatsService {
    * @returns {Promise<{count: number, totalAmount: number}>}
    */
   static async getOrphanStats() {
-    const Database = require('../utils/database');
-    const rows = await Database.query(
-      'SELECT COUNT(*) as count, COALESCE(SUM(amount), 0) as totalAmount FROM transactions WHERE is_orphan = 1',
-      []
-    );
-    const row = rows[0] || { count: 0, totalAmount: 0 };
-    return { count: row.count, totalAmount: row.totalAmount };
+    return AggregationService.getOrphanStats();
   }
 
   /**
@@ -519,35 +182,7 @@ class StatsService {
    * }}
    */
   static getMemoCollisionStats(startDate = null, endDate = null) {
-    const Transaction = require('../models/transaction');
-    let transactions = Transaction.getAll();
-
-    if (startDate || endDate) {
-      transactions = transactions.filter(t => {
-        const ts = new Date(t.timestamp);
-        if (startDate && ts < startDate) return false;
-        if (endDate && ts > endDate) return false;
-        return true;
-      });
-    }
-
-    const collisions = transactions.filter(t => t.memoCollision === true);
-    const suspicious = collisions.filter(t => t.memoSuspicious === true);
-
-    return {
-      totalCollisions: collisions.length,
-      totalSuspicious: suspicious.length,
-      transactions: collisions.map(t => ({
-        id: t.id,
-        memo: t.memo,
-        donor: t.donor,
-        recipient: t.recipient,
-        amount: t.amount,
-        memoSuspicious: t.memoSuspicious,
-        memoCollisionReason: t.memoCollisionReason,
-        timestamp: t.timestamp,
-      })),
-    };
+    return AggregationService.getMemoCollisionStats(startDate, endDate);
   }
 
   /**
@@ -563,45 +198,7 @@ class StatsService {
    * }}
    */
   static getOverpaymentStats(startDate = null, endDate = null) {
-    const Transaction = require('../models/transaction');
-    let transactions = Transaction.getAll();
-
-    // Apply optional date filter
-    if (startDate || endDate) {
-      transactions = transactions.filter(t => {
-        const ts = new Date(t.timestamp);
-        if (startDate && ts < startDate) return false;
-        if (endDate && ts > endDate) return false;
-        return true;
-      });
-    }
-
-    const overpaid = transactions.filter(t => t.overpaymentFlagged === true);
-
-    const totalExcessAmount = parseFloat(
-      overpaid.reduce((sum, t) => sum + (t.overpaymentDetails?.excessAmount || 0), 0).toFixed(7)
-    );
-
-    return {
-      totalOverpayments: overpaid.length,
-      totalExcessAmount,
-      averageExcessAmount: overpaid.length > 0
-        ? parseFloat((totalExcessAmount / overpaid.length).toFixed(7))
-        : 0,
-      transactions: overpaid.map(t => ({
-        id: t.id,
-        donor: t.donor,
-        recipient: t.recipient,
-        donationAmount: t.amount,
-        analyticsFee: t.analyticsFee,
-        expectedTotal: t.overpaymentDetails?.expectedTotal,
-        receivedAmount: t.overpaymentDetails?.receivedAmount,
-        excessAmount: t.overpaymentDetails?.excessAmount,
-        overpaymentPercentage: t.overpaymentDetails?.overpaymentPercentage,
-        detectedAt: t.overpaymentDetails?.detectedAt,
-        timestamp: t.timestamp,
-      })),
-    };
+    return AggregationService.getOverpaymentStats(startDate, endDate);
   }
 
   /**
@@ -610,38 +207,7 @@ class StatsService {
    * @returns {{ start: Date, end: Date, granularity: string }}
    */
   static parsePeriod(period = '30d') {
-    const { addUtcDays, addUtcMonths, addUtcYears } = require('../utils/timeWindows');
-    const now = new Date();
-    const match = String(period).match(/^(\d+)(h|d|w|m|y)$/i);
-    if (!match) {
-      const err = new Error('Invalid period format. Use e.g. 7d, 24h, 4w, 3m, 1y');
-      err.statusCode = 400;
-      throw err;
-    }
-
-    const [, n, unit] = match;
-    const num = parseInt(n, 10);
-    const start = new Date(now);
-
-    switch (unit.toLowerCase()) {
-      case 'h': start.setUTCHours(start.getUTCHours() - num); break;
-      case 'd': start.setTime(addUtcDays(start, -num).getTime()); break;
-      case 'w': start.setTime(addUtcDays(start, -num * 7).getTime()); break;
-      case 'm': start.setTime(addUtcMonths(start, -num).getTime()); break;
-      case 'y': start.setTime(addUtcYears(start, -num).getTime()); break;
-    }
-
-    const hours = (now - start) / 3_600_000;
-    let granularity = 'daily';
-    if (hours <= 48) granularity = 'hourly';
-    else if (hours <= 24 * 14) granularity = 'daily';
-    // Upper bound generous enough to cover a calendar '3m' period regardless
-    // of which months it spans (28-31 days each, so up to ~93 days) while
-    // staying well under a 1y period (365 days), which must stay monthly.
-    else if (hours <= 24 * 100) granularity = 'weekly';
-    else granularity = 'monthly';
-
-    return { start, end: now, granularity };
+    return AggregationService.parsePeriod(period);
   }
 
   /**
@@ -651,34 +217,7 @@ class StatsService {
    * @returns {Array<{bucket: string, count: number, totalAmount: number, avgAmount: number}>}
    */
   static bucketByGranularity(transactions, granularity) {
-    const map = new Map();
-
-    for (const tx of transactions) {
-      const d = new Date(tx.timestamp);
-      let key;
-      switch (granularity) {
-        case 'hourly':
-          key = `${d.toISOString().slice(0, 13)}:00:00Z`;
-          break;
-        case 'weekly':
-          key = StatsService.getWeekKey(d).key;
-          break;
-        case 'monthly':
-          key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-          break;
-        default:
-          key = StatsService.getDateKey(d);
-      }
-
-      if (!map.has(key)) map.set(key, { bucket: key, count: 0, totalAmount: 0 });
-      const b = map.get(key);
-      b.count += 1;
-      b.totalAmount += parseFloat(tx.amount) || 0;
-    }
-
-    return Array.from(map.values())
-      .map(b => ({ ...b, totalAmount: +b.totalAmount.toFixed(7), avgAmount: b.count ? +(b.totalAmount / b.count).toFixed(7) : 0 }))
-      .sort((a, b) => a.bucket.localeCompare(b.bucket));
+    return AggregationService.bucketByGranularity(transactions, granularity);
   }
 
   /**
@@ -688,11 +227,7 @@ class StatsService {
    * @returns {Array<{bucket: string, movingAvg: number}>}
    */
   static movingAverage(buckets, window = 3) {
-    return buckets.map((b, i) => {
-      const slice = buckets.slice(Math.max(0, i - window + 1), i + 1);
-      const avg = slice.reduce((s, x) => s + x.totalAmount, 0) / slice.length;
-      return { bucket: b.bucket, movingAvg: +avg.toFixed(7) };
-    });
+    return AggregationService.movingAverage(buckets, window);
   }
 
   /**
@@ -707,71 +242,13 @@ class StatsService {
    * @returns {object} Dashboard data payload.
    */
   static getDashboardData({ period = '30d', granularity: granularityOverride, topN = 10, movingAvgWindow = 3, isAdmin = false } = {}) {
-    const Cache = require('../utils/cache');
-    const CACHE_TTL_MS = 5 * 60 * 1000;
-    const cacheKey = `dashboard:${period}:${granularityOverride || 'auto'}:${topN}:${movingAvgWindow}:${isAdmin ? 'admin' : 'user'}`;
-
-    const cached = Cache.get(cacheKey);
-    if (cached) return { ...cached, cached: true };
-
-    const { start, end, granularity: autoGranularity } = StatsService.parsePeriod(period);
-    const granularity = granularityOverride || autoGranularity;
-
-    const Transaction = require('../models/transaction');
-    const transactions = Transaction.getByDateRange(start, end);
-
-    const totalAmount = transactions.reduce((s, tx) => s + (parseFloat(tx.amount) || 0), 0);
-    const totalDonations = transactions.length;
-    const avgAmount = totalDonations ? totalAmount / totalDonations : 0;
-
-    const trendBuckets = StatsService.bucketByGranularity(transactions, granularity);
-    const trendMovingAvg = StatsService.movingAverage(trendBuckets, movingAvgWindow);
-
-    const donorMap = new Map();
-    for (const tx of transactions) {
-      if (tx.anonymous) continue; // exclude anonymous donations from public leaderboard
-      const key = tx.donor || 'anonymous';
-      if (!donorMap.has(key)) donorMap.set(key, { address: key, totalAmount: 0, count: 0 });
-      const d = donorMap.get(key);
-      d.totalAmount += parseFloat(tx.amount) || 0;
-      d.count += 1;
-    }
-    const topDonors = Array.from(donorMap.values())
-      .sort((a, b) => b.totalAmount - a.totalAmount)
-      .slice(0, topN)
-      .map(d => ({ ...d, totalAmount: +d.totalAmount.toFixed(7) }));
-
-    const recipientMap = new Map();
-    for (const tx of transactions) {
-      const key = tx.recipient || 'unknown';
-      if (!recipientMap.has(key)) recipientMap.set(key, { address: key, totalAmount: 0, count: 0 });
-      const r = recipientMap.get(key);
-      r.totalAmount += parseFloat(tx.amount) || 0;
-      r.count += 1;
-    }
-    const topRecipients = Array.from(recipientMap.values())
-      .sort((a, b) => b.totalAmount - a.totalAmount)
-      .slice(0, topN)
-      .map(r => ({ ...r, totalAmount: +r.totalAmount.toFixed(7) }));
-
-    const result = {
+    return AggregationService.getDashboardData({
       period,
-      granularity,
-      dateRange: { start: start.toISOString(), end: end.toISOString() },
-      summary: {
-        totalDonations,
-        totalAmount: +totalAmount.toFixed(7),
-        avgAmount: +avgAmount.toFixed(7),
-      },
-      trend: trendBuckets,
-      trendMovingAvg,
-      topDonors,
-      topRecipients,
-      cached: false,
-    };
-
-    Cache.set(cacheKey, result, CACHE_TTL_MS);
-    return result;
+      granularity: granularityOverride,
+      topN,
+      movingAvgWindow,
+      isAdmin,
+    });
   }
 
   /**
@@ -781,38 +258,7 @@ class StatsService {
    * @returns {object} Breakdown with anonymous and identified totals
    */
   static getAnonymousBreakdown(startDate, endDate) {
-    const Transaction = require('../models/transaction');
-    const transactions = Transaction.getByDateRange(startDate, endDate);
-    let anonymousCount = 0;
-    let anonymousAmount = 0;
-    let identifiedCount = 0;
-    let identifiedAmount = 0;
-
-    transactions.forEach(tx => {
-      const amount = parseFloat(tx.amount) || 0;
-      if (tx.anonymous) {
-        anonymousCount += 1;
-        anonymousAmount += amount;
-      } else {
-        identifiedCount += 1;
-        identifiedAmount += amount;
-      }
-    });
-
-    return {
-      anonymous: {
-        count: anonymousCount,
-        totalAmount: +anonymousAmount.toFixed(7),
-      },
-      identified: {
-        count: identifiedCount,
-        totalAmount: +identifiedAmount.toFixed(7),
-      },
-      total: {
-        count: anonymousCount + identifiedCount,
-        totalAmount: +(anonymousAmount + identifiedAmount).toFixed(7),
-      },
-    };
+    return AggregationService.getAnonymousBreakdown(startDate, endDate);
   }
 }
 
@@ -824,6 +270,7 @@ donationEvents.on('donation.created', () => {
   const Cache = require('../utils/cache');
   Cache.clearPrefix('dashboard:');
   Cache.clearPrefix('stats:');
+  AggregationService.invalidateCache();
 });
 
 module.exports = StatsService;

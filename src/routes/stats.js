@@ -71,6 +71,7 @@ const express = require('express');
 const { readEnv } = require('../config/env');
 const router = express.Router();
 const StatsService = require('../services/StatsService');
+const AggregationService = require('../services/AggregationService');
 const { validateDateRange } = require('../middleware/validation');
 const { checkPermission, requireTier } = require('../middleware/rbac');
 const { PERMISSIONS } = require('../utils/permissions');
@@ -128,6 +129,7 @@ const SUMMARY_CACHE_PREFIX = 'stats:summary:';
 // Invalidate all summary cache entries when a new donation is created
 donationEvents.on(donationEvents.EVENTS.CREATED, () => {
   Cache.clearPrefix(SUMMARY_CACHE_PREFIX);
+  AggregationService.invalidateCache();
 });
 
 /**
@@ -749,6 +751,7 @@ router.post('/cache/invalidate', checkPermission(PERMISSIONS.STATS_READ), auditS
   try {
     Cache.clearPrefix('stats_cache:');
     Cache.clearPrefix(SUMMARY_CACHE_PREFIX);
+    AggregationService.invalidateCache();
     res.json({
       success: true,
       data: { invalidated: true },

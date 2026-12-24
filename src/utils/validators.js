@@ -8,6 +8,67 @@
 const StellarSdk = require('../services/stellar/sdk.js');
 
 /**
+ * Ajv custom format/keyword definitions derived from the domain validators in
+ * this module. `middleware/schemaValidation.js` registers these on its Ajv
+ * instance so schemas can express Stellar addresses, amounts and memos
+ * declaratively instead of routes re-implementing the checks.
+ */
+const ajvFormats = {
+  'stellar-address': {
+    type: 'string',
+    validate: (value) => isValidStellarPublicKey(value),
+  },
+  'stellar-secret': {
+    type: 'string',
+    validate: (value) => isValidStellarSecretKey(value),
+  },
+  amount: {
+    type: 'string',
+    validate: (value) => isValidAmount(value),
+  },
+  'transaction-hash': {
+    type: 'string',
+    validate: (value) => isValidTransactionHash(value),
+  },
+  memo: {
+    type: 'string',
+    validate: (value) => isValidMemo(value),
+  },
+};
+
+/**
+ * Ajv custom keywords derived from the domain validators in this module.
+ */
+const ajvKeywords = {
+  /**
+   * Validates a positive Stellar amount (string or number) within int64
+   * stroop bounds.
+   */
+  stellarAmount: {
+    type: ['string', 'number'],
+    validate: (_schema, data) => isValidAmount(data),
+    errors: false,
+  },
+  /**
+   * Validates a Stellar Ed25519 public key.
+   */
+  stellarAddress: {
+    type: 'string',
+    validate: (_schema, data) => isValidStellarPublicKey(data),
+    errors: false,
+  },
+  /**
+   * Validates a Stellar transaction memo (text memo, <= 28 bytes).
+   */
+  stellarMemo: {
+    type: 'string',
+    validate: (_schema, data) => isValidMemo(data),
+    errors: false,
+  },
+};
+=======
+
+/**
  * Maximum donation amount in XLM.
  * Stellar amounts are int64 stroops (1 XLM = 10^7 stroops), so the largest
  * representable amount is 9223372036854775807 / 10^7 = 922337203685.4775807 XLM.
@@ -191,6 +252,21 @@ const validateAmountQuery = (value, fieldName = 'amount') => {
 };
 
 /**
+ * Validate a Stellar transaction memo.
+ *
+ * Stellar text memos are limited to 28 bytes (UTF-8). Empty memos are allowed
+ * by callers that treat memo as optional, so this only checks the byte length
+ * and that the value is a string.
+ *
+ * @param {unknown} memo - Value to validate as memo
+ * @returns {boolean} True if valid memo
+ */
+const isValidMemo = (memo) => {
+  if (typeof memo !== 'string') return false;
+  return Buffer.byteLength(memo, 'utf8') <= 28;
+};
+
+/**
  * Validate date string format
  * @param {unknown} dateString - Value to validate as date string
  * @returns {boolean} True if valid date format
@@ -288,6 +364,7 @@ module.exports = {
   isValidStellarPublicKey,
   isValidStellarSecretKey,
   isValidAmount,
+  isValidMemo,
   parseAmountQuery,
   validateAmountQuery,
   isValidDate,
@@ -297,4 +374,6 @@ module.exports = {
   walletExists,
   walletAddressExists,
   transactionExists,
+  ajvFormats,
+  ajvKeywords,
 };

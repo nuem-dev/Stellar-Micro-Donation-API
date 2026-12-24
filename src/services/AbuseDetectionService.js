@@ -134,6 +134,143 @@ class AnomalyDetector {
   }
 }
 
+/**
+ * Suspicious-pattern detector (folded in from utils/suspiciousPatternDetector.js).
+ *
+ * Tracks per-IP behaviour over a sliding window and raises soft alerts for:
+ *   - velocity (too many requests in a short window)
+ *   - identical amounts (repeated same-amount requests)
+ *   - recipient diversity (many distinct recipients)
+ *   - sequential failures (repeated failures in a row)
+ *
+ * Soft alerts are logged and recorded; they only escalate to a suspicious
+ * verdict (and therefore auto-blocking) once the configured thresholds are hit.
+ */
+class SuspiciousPatternDetector {
+  constructor(service) {
+    this.service = service;
+    this.name = 'suspicious_pattern';
+    this.patterns = new Map(); // ip -> { requests: [], amounts: [], recipients: [], failures: [] }
+  }
+
+  getConfig() {
+    return this.service.config;
+  }
+
+  getEntry(ip) {
+    let entry = this.patterns.get(ip);
+    if (!entry) {
+      entry = { requests: [], amounts: [], recipients: [], failures: [] };
+      this.patterns.set(ip, entry);
+    }
+    return entry;
+  }
+
+  prune(entry, now, windowMs) {
+    const cutoff = now - windowMs;
+    entry.requests = entry.requests.filter(t => t > cutoff);
+    entry.amounts = entry.amounts.filter(a => a.at > cutoff);
+    entry.recipients = entry.recipients.filter(r => r.at > cutoff);
+    entry.failures = entry.failures.filter(f => f.at > cutoff);
+  }
+
+  /**
+   * Record a request for pattern analysis.
+   * @param {string} ip
+   * @param {{ amount?: number|string, recipient?: string, success?: boolean }} [details]
+   * @returns {{ suspicious: boolean, reason?: string, alerts: string[] }}
+   */
+  record(ip, details = {}) {
+    if (!ip) return { suspicious: false, alerts: [] };
+    const now = Date.now();
+    const cfg = this.getConfig();
+    const windowMs = cfg.patternWindowMs || cfg.windowMs;
+    const entry = this.getEntry(ip);
+    this.prune(entry, now, windowMs);
+
+    entry.requests.push(now);
+
+    const alerts = [];
+
+    // Velocity: too many requests in the window.
+    const velocityThreshold = cfg.velocityThreshold || 30;
+    if (entry.requests.length >= velocityThreshold) {
+      alerts.push('velocity_threshold_exceeded');
+    }
+
+    // Identical amounts: repeated same-amount requests.
+    if (details.amount !== undefined && details.amount !== null) {
+      const amountKey = String(details.amount);
+      entry.amounts.push({ amount: amountKey, at: now });
+      const sameAmount = entry.amounts.filter(a => a.amount === amountKey).length;
+      if (sameAmount >= (cfg.identicalAmountThreshold || 5)) {
+        alerts.push('identical_amount_pattern');
+      }
+    }
+
+    // Recipient diversity: many distinct recipients in the window.
+    if (details.recipient) {
+      entry.recipients.push({ recipient: String(details.recipient), at: now });
+      const distinct = new Set(entry.recipients.map(r => r.recipient)).size;
+      if (distinct >= (cfg.recipientDiversityThreshold || 10)) {
+        alerts.push('recipient_diversity_exceeded');
+      }
+    }
+
+    // Sequential failures: repeated failures in a row.
+    if (details.success === false) {
+      entry.failures.push({ at: now });
+      if (entry.failures.length >= (cfg.sequentialFailureThreshold || 5)) {
+        alerts.push('sequential_failures');
+      }
+    } else if (details.success === true) {
+      entry.failures = [];
+    }
+
+    if (alerts.length > 0) {
+      this.service.emitSoftAlert(ip, alerts);
+    }
+
+    const suspicious = alerts.length > 0;
+    return {
+      suspicious,
+      reason: suspicious ? alerts[0] : undefined,
+      alerts,
+    };
+  }
+
+  async evaluate({ ip, pattern, details }) {
+    if (!ip) return { suspicious: false };
+    if (pattern) {
+      // Explicit pattern context (e.g. from trackFailure) — use the pattern detector.
+      const key = `abuse:pattern:${ip}:${pattern}`;
+      const count = await this.service.incrementCounter(key, this.service.config.windowMs);
+      return {
+        suspicious: count >= this.service.config.patternThreshold,
+        reason: `suspicious_pattern:${pattern}`,
+      };
+    }
+    const result = this.record(ip, details || {});
+    return { suspicious: result.suspicious, reason: result.reason };
+  }
+
+  cleanup() {
+    const now = Date.now();
+    const windowMs = this.getConfig().patternWindowMs || this.getConfig().windowMs;
+    for (const [ip, entry] of this.patterns.entries()) {
+      this.prune(entry, now, windowMs);
+      if (
+        entry.requests.length === 0 &&
+        entry.amounts.length === 0 &&
+        entry.recipients.length === 0 &&
+        entry.failures.length === 0
+      ) {
+        this.patterns.delete(ip);
+      }
+    }
+  }
+}
+
 class AbuseDetectionService {
   /**
    * @param {object} [options]
@@ -166,19 +303,26 @@ class AbuseDetectionService {
       patternThreshold: parseInt(process.env.ABUSE_PATTERN_THRESHOLD) || 5,
       velocityThreshold: parseInt(process.env.ABUSE_VELOCITY_THRESHOLD) || 30,
       velocityWindowMs: parseInt(process.env.ABUSE_VELOCITY_WINDOW_MS) || 60000, // 1min
-      anomalyThreshold: parseFloat(process.env.ABUSE_ANOMALY_THRESHOLD) || 0.8
+      anomalyThreshold: parseFloat(process.env.ABUSE_ANOMALY_THRESHOLD) || 0.8,
+      patternWindowMs: parseInt(process.env.ABUSE_PATTERN_WINDOW_MS) || 3600000, // 1h
+      identicalAmountThreshold: parseInt(process.env.ABUSE_IDENTICAL_AMOUNT_THRESHOLD) || 5,
+      recipientDiversityThreshold: parseInt(process.env.ABUSE_RECIPIENT_DIVERSITY_THRESHOLD) || 10,
+      sequentialFailureThreshold: parseInt(process.env.ABUSE_SEQUENTIAL_FAILURE_THRESHOLD) || 5,
     };
 
     // Pluggable detectors — one service, many strategies.
+    this.suspiciousPatternDetector = new SuspiciousPatternDetector(this);
     this.detectors = [
       new RateDetector(this),
       new PatternDetector(this),
       new VelocityDetector(this),
-      new AnomalyDetector(this)
+      new AnomalyDetector(this),
+      this.suspiciousPatternDetector,
     ];
     this.trackedIPs = new Set();
     this.failureTracking = new Set();
     this.suspiciousIPs = new Set();
+    this.softAlerts = [];
 
     this.startCleanup();
     log.info('ABUSE_DETECTION', 'Service initialized', {
@@ -421,16 +565,47 @@ class AbuseDetectionService {
     return false;
   }
 
-  async trackRequest(ip) {
+  async trackRequest(ip, details) {
     if (!ip) return false;
     this.trackedIPs.add(ip);
-    return this.trackSuspicious(ip);
+    if (details) {
+      const result = this.suspiciousPatternDetector.record(ip, details);
+      if (result.suspicious) {
+        this.suspiciousIPs.add(ip);
+        return this.autoBlock(ip, result.reason || 'suspicious_pattern');
+      }
+    }
+    return this.trackSuspicious(ip, details ? { details } : {});
   }
 
   async trackFailure(ip, reason) {
     if (!ip) return false;
     this.failureTracking.add(ip);
     return this.trackSuspicious(ip, { pattern: reason });
+  }
+
+  /**
+   * Record a soft alert raised by the suspicious-pattern detector. Soft alerts
+   * are informational and do not block on their own.
+   */
+  emitSoftAlert(ip, alerts) {
+    const alert = { ip, alerts, at: Date.now() };
+    this.softAlerts.push(alert);
+    if (this.softAlerts.length > 1000) {
+      this.softAlerts.splice(0, this.softAlerts.length - 1000);
+    }
+    log.warn('ABUSE_DETECTION', 'Suspicious pattern soft alert', { ip, alerts });
+  }
+
+  getSoftAlerts() {
+    return [...this.softAlerts];
+  }
+
+  /**
+   * Alias kept for callers of the former standalone detector.
+   */
+  checkBlock(ip) {
+    return this.isBlocked(ip);
   }
 
   async isSuspicious(ip) {
@@ -555,6 +730,9 @@ class AbuseDetectionService {
   cleanup() {
     const now = Date.now();
     this.blockedIps = this.blockedIps.filter(b => b.expiresAt > now);
+    if (this.suspiciousPatternDetector) {
+      this.suspiciousPatternDetector.cleanup();
+    }
     log.debug('ABUSE_DETECTION', 'Cleanup complete');
   }
 
@@ -582,6 +760,7 @@ const abuseDetectionService = new AbuseDetectionService();
 
 module.exports = abuseDetectionService;
 module.exports.AbuseDetectionService = AbuseDetectionService;
+module.exports.SuspiciousPatternDetector = SuspiciousPatternDetector;
 module.exports.resolveLegacyBlocklistPath = resolveLegacyBlocklistPath;
 module.exports.DEFAULT_LEGACY_BLOCKLIST_PATH = DEFAULT_LEGACY_BLOCKLIST_PATH;
 module.exports.PRE_2210_LEGACY_BLOCKLIST_PATH = PRE_2210_LEGACY_BLOCKLIST_PATH;

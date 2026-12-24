@@ -121,6 +121,51 @@ function buildErrorResponse(errors, langOrReq = 'en') {
   };
 }
 
+/**
+ * Build the single standard validation error envelope shared by schema and
+ * domain validation failures.
+ *
+ * Shape:
+ *   { success: false, error: { code, message, details }, requestId, timestamp }
+ *
+ * @param {string} code - Machine-readable error code
+ * @param {string} message - Human-readable message
+ * @param {Array|object} [details] - Field-level error details
+ * @param {string|null} [requestId] - Correlation id for the request
+ * @returns {{ success: false, error: { code: string, message: string, details: Array|object }, requestId: string|null, timestamp: string }}
+ */
+function buildValidationEnvelope(code, message, details = [], requestId = null) {
+  return {
+    success: false,
+    error: {
+      code,
+      message,
+      details: Array.isArray(details) ? details : [details],
+    },
+    requestId: requestId || null,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+/**
+ * Build the standard envelope from a list of registry error codes.
+ *
+ * @param {Array<{code: string, receivedValue?: *, overrides?: object}>} errors
+ * @param {string|import('express').Request} [langOrReq='en']
+ * @param {string|null} [requestId]
+ * @returns {{ success: false, error: { code: string, message: string, details: object[] }, requestId: string|null, timestamp: string }}
+ */
+function buildErrorEnvelope(errors, langOrReq = 'en', requestId = null) {
+  const body = buildErrorResponse(errors, langOrReq);
+  const first = body.errors[0];
+  return buildValidationEnvelope(
+    first ? first.code : 'VALIDATION_ERROR',
+    first ? first.message : 'Validation failed',
+    body.errors,
+    requestId
+  );
+}
+
 function formatRequiredError(fieldPath, rules) {
   return { field: fieldPath, message: `${fieldPath} is required`, code: 'REQUIRED', constraint: 'required', value: null, expected: 'required', example: 'example' };
 }
@@ -183,6 +228,8 @@ module.exports = {
   isSensitive,
   formatError,
   buildErrorResponse,
+  buildValidationEnvelope,
+  buildErrorEnvelope,
   formatRequiredError,
   formatNullError,
   formatTypeError,

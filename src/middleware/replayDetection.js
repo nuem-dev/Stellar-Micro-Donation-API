@@ -14,10 +14,96 @@
  * Requirements: 4.1, 4.2, 4.3, 9.2
  */
 
-const { computeFingerprint, TrackingStore } = require('../utils/replayDetector');
+const crypto = require('crypto');
 const config = require('../config/replayDetection');
 const log = require('../utils/log');
 const timerRegistry = require('../utils/timerRegistry');
+
+/**
+ * Compute a deterministic fingerprint for a request from its method, path and body.
+ * Bodies are serialized with sorted keys so equivalent payloads hash identically.
+ *
+ * @param {Object} req - Express request object
+ * @returns {string} Hex-encoded SHA-256 fingerprint
+ */
+function computeFingerprint(req) {
+  const method = (req.method || '').toUpperCase();
+  const path = req.path || req.originalUrl || '';
+  const body = req.body === undefined ? '' : stableStringify(req.body);
+  return crypto.createHash('sha256').update(`${method}:${path}:${body}`).digest('hex');
+}
+
+/**
+ * Deterministic JSON serialization with sorted object keys.
+ *
+ * @param {*} value
+ * @returns {string}
+ */
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(',')}]`;
+  }
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(',')}}`;
+}
+
+/**
+ * In-memory store tracking request fingerprints and their timestamps.
+ */
+class TrackingStore {
+  constructor() {
+    this.entries = new Map();
+  }
+
+  /**
+   * Record a fingerprint occurrence at the given timestamp.
+   *
+   * @param {string} fingerprint
+   * @param {number} timestamp
+   */
+  record(fingerprint, timestamp) {
+    let timestamps = this.entries.get(fingerprint);
+    if (!timestamps) {
+      timestamps = [];
+      this.entries.set(fingerprint, timestamps);
+    }
+    timestamps.push(timestamp);
+  }
+
+  /**
+   * Return timestamps for a fingerprint within the given window.
+   *
+   * @param {string} fingerprint
+   * @param {number} windowMs
+   * @returns {number[]}
+   */
+  getTimestamps(fingerprint, windowMs) {
+    const timestamps = this.entries.get(fingerprint);
+    if (!timestamps) return [];
+    const cutoff = Date.now() - windowMs;
+    const recent = timestamps.filter((t) => t >= cutoff);
+    if (recent.length === 0) {
+      this.entries.delete(fingerprint);
+    } else {
+      this.entries.set(fingerprint, recent);
+    }
+    return recent;
+  }
+
+  /**
+   * Return the number of occurrences for a fingerprint within the given window.
+   *
+   * @param {string} fingerprint
+   * @param {number} windowMs
+   * @returns {number}
+   */
+  getCount(fingerprint, windowMs) {
+    return this.getTimestamps(fingerprint, windowMs).length;
+  }
+}
 
 // Singleton tracking store instance
 const trackingStore = new TrackingStore();
@@ -115,3 +201,5 @@ module.exports = replayDetectionMiddleware;
 module.exports.trackingStore = trackingStore;
 module.exports.EXEMPT_PATHS = EXEMPT_PATHS;
 module.exports.TIMEOUT_MS = TIMEOUT_MS;
+module.exports.computeFingerprint = computeFingerprint;
+module.exports.TrackingStore = TrackingStore;

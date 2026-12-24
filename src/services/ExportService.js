@@ -7,8 +7,8 @@ const { escapeField: csvEscape } = require('../utils/csvSerializer');
 const SignedUrlService = require('./SignedUrlService');
 const { getExportDir } = require('../config/paths');
 
-const EXPORT_TYPES = ['donations', 'wallets', 'audit_logs'];
-const EXPORT_FORMATS = ['csv', 'json'];
+const EXPORT_TYPES = ['donations', 'wallets', 'audit_logs', 'impact'];
+const EXPORT_FORMATS = ['csv', 'json', 'ndjson'];
 const EXPORT_RETENTION_MS = 24 * 60 * 60 * 1000;
 // Exports created without an authenticated requester; their links are bound to this label.
 const UNOWNED_PRINCIPAL = 'unowned';
@@ -16,6 +16,8 @@ const EXPORT_DIR = getExportDir(); // DATA_DIR / EXPORT_DIR (#2209)
 
 /**
  * Convert records to CSV with a header row.
+ * All field values pass through the shared csvSerializer so formula-injection
+ * protection is applied uniformly for every export type.
  * @param {Object[]} records - Records to serialize.
  * @param {string[]} headers - Ordered header names.
  * @returns {string} CSV content.
@@ -24,6 +26,33 @@ function toCsv(records, headers) {
   const headerRow = headers.map(csvEscape).join(',');
   const rows = records.map((record) => headers.map((header) => csvEscape(record[header])).join(','));
   return [headerRow, ...rows].join('\n');
+}
+
+/**
+ * Convert records to newline-delimited JSON.
+ * @param {Object[]} records - Records to serialize.
+ * @returns {string} NDJSON content.
+ */
+function toNdjson(records) {
+  return records.map((record) => JSON.stringify(record)).join('\n');
+}
+
+/**
+ * Serialise rows using the requested format. This is the single serialisation
+ * entry point for every export type.
+ * @param {Object[]} rows - Normalized rows.
+ * @param {string[]} headers - Ordered headers (used for CSV).
+ * @param {string} format - One of EXPORT_FORMATS.
+ * @returns {string} Serialised content.
+ */
+function serializeRows(rows, headers, format) {
+  if (format === 'json') {
+    return JSON.stringify(rows, null, 2);
+  }
+  if (format === 'ndjson') {
+    return toNdjson(rows);
+  }
+  return toCsv(rows, headers);
 }
 
 /**
@@ -158,10 +187,44 @@ class ExportService {
         headers: ['id', 'publicKey', 'createdAt', 'daily_limit', 'monthly_limit', 'per_transaction_limit'],
       };
     }
+    if (type === 'impact') {
+      return {
+        table: 'transactions',
+        timestampColumn: 'timestamp',
+        headers: ['id', 'senderId', 'receiverId', 'amount', 'memo', 'timestamp', 'stellar_tx_id'],
+      };
+    }
     return {
       table: 'audit_logs',
       timestampColumn: 'timestamp',
       headers: ['id', 'timestamp', 'category', 'action', 'severity', 'result', 'userId', 'requestId', 'resource', 'details'],
+    };
+  }
+
+  /**
+   * Build the query adapter for an export type. Adapters only describe how to
+   * fetch rows; pagination, serialisation, storage and signed URLs are shared.
+   * @param {string} type - Export type.
+   * @returns {{ metadata: Object, buildQuery: Function }} Adapter.
+   */
+  static getAdapter(type) {
+    const metadata = this.getTypeMetadata(type);
+    return {
+      metadata,
+      buildQuery(job) {
+        let query = `SELECT * FROM ${metadata.table} WHERE 1=1`;
+        const params = [];
+        if (job.dateStart) {
+          query += ` AND ${metadata.timestampColumn} >= ?`;
+          params.push(job.dateStart);
+        }
+        if (job.dateEnd) {
+          query += ` AND ${metadata.timestampColumn} <= ?`;
+          params.push(job.dateEnd);
+        }
+        query += ` ORDER BY ${metadata.timestampColumn} DESC`;
+        return { query, params };
+      },
     };
   }
 
@@ -189,23 +252,11 @@ class ExportService {
    * @returns {Promise<{ rows: Object[], headers: string[] }>} Data rows and headers.
    */
   static async fetchRowsForJob(job) {
-    const metadata = this.getTypeMetadata(job.type);
-    let query = `SELECT * FROM ${metadata.table} WHERE 1=1`;
-    const params = [];
-
-    if (job.dateStart) {
-      query += ` AND ${metadata.timestampColumn} >= ?`;
-      params.push(job.dateStart);
-    }
-    if (job.dateEnd) {
-      query += ` AND ${metadata.timestampColumn} <= ?`;
-      params.push(job.dateEnd);
-    }
-    query += ` ORDER BY ${metadata.timestampColumn} DESC`;
-
+    const adapter = this.getAdapter(job.type);
+    const { query, params } = adapter.buildQuery(job);
     const rows = await db.all(query, params);
     const normalizedRows = normalizeRows(rows);
-    const headers = normalizedRows.length > 0 ? Object.keys(normalizedRows[0]) : metadata.headers;
+    const headers = normalizedRows.length > 0 ? Object.keys(normalizedRows[0]) : adapter.metadata.headers;
     return { rows: normalizedRows, headers };
   }
 
@@ -264,7 +315,7 @@ class ExportService {
 
     try {
       const { rows, headers } = await this.fetchRowsForJob(job);
-      const content = job.format === 'json' ? JSON.stringify(rows, null, 2) : toCsv(rows, headers);
+      const content = serializeRows(rows, headers, job.format);
       const filePath = await this.writeExportFile(exportId, job.format, content);
       const downloadUrl = this.buildSignedUrl(exportId, job.requestedBy || UNOWNED_PRINCIPAL);
       const completedAt = new Date().toISOString();
@@ -293,5 +344,8 @@ class ExportService {
     return job;
   }
 }
+
+ExportService.toCsv = toCsv;
+ExportService.serializeRows = serializeRows;
 
 module.exports = ExportService;

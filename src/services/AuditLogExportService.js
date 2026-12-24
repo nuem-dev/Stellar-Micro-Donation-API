@@ -15,9 +15,7 @@
 const Database = require('../utils/database');
 const log = require('../utils/log');
 const { ValidationError, NotFoundError, ERROR_CODES } = require('../utils/errors');
-const crypto = require('crypto');
-const { serialize: csvSerialize } = require('../utils/csvSerializer');
-const SignedUrlService = require('./SignedUrlService');
+const ExportService = require('./ExportService');
 
 /**
  * Export status constants
@@ -75,7 +73,7 @@ class AuditLogExportService {
    * @returns {string} Export ID
    */
   static generateExportId() {
-    return crypto.randomBytes(16).toString('hex');
+    return ExportService.generateExportId();
   }
 
   /**
@@ -281,25 +279,11 @@ class AuditLogExportService {
   }
 
   /**
-   * Convert audit logs to JSON format
-   * @param {Array} logs - Audit log entries
-   * @returns {string} JSON string
+   * Column mapping for audit log CSV exports.
+   * @type {string[]}
    */
-  static convertToJSON(logs) {
-    return JSON.stringify(logs, null, 2);
-  }
-
-  /**
-   * Convert audit logs to CSV format
-   * @param {Array} logs - Audit log entries
-   * @returns {string} CSV string
-   */
-  static convertToCSV(logs) {
-    if (logs.length === 0) {
-      return '';
-    }
-
-    const headers = [
+  static get CSV_COLUMNS() {
+    return [
       'id',
       'timestamp',
       'category',
@@ -314,8 +298,27 @@ class AuditLogExportService {
       'reason',
       'details',
     ];
+  }
 
-    return csvSerialize(headers, logs);
+  /**
+   * Convert audit logs to JSON format (delegates to shared serialiser).
+   * @param {Array} logs - Audit log entries
+   * @returns {string} JSON string
+   */
+  static convertToJSON(logs) {
+    return ExportService.serializeRows(logs, 'json');
+  }
+
+  /**
+   * Convert audit logs to CSV format (delegates to shared serialiser).
+   * @param {Array} logs - Audit log entries
+   * @returns {string} CSV string
+   */
+  static convertToCSV(logs) {
+    if (logs.length === 0) {
+      return '';
+    }
+    return ExportService.serializeRows(logs, 'csv', { columns: this.CSV_COLUMNS });
   }
 
   /**
@@ -439,13 +442,8 @@ class AuditLogExportService {
       // Apply field redaction (Issue #1547) before serializing
       logs = this.applyRedaction(logs, redactFields);
 
-      // Convert to requested format
-      let content;
-      if (format === EXPORT_FORMAT.CSV) {
-        content = this.convertToCSV(logs);
-      } else {
-        content = this.convertToJSON(logs);
-      }
+      // Serialise via the shared export pipeline
+      const content = ExportService.serializeRows(logs, format, { columns: this.CSV_COLUMNS });
 
       // Update status to completed
       await this.updateExportStatus(exportId, EXPORT_STATUS.COMPLETED);
@@ -485,13 +483,8 @@ class AuditLogExportService {
           limit: filters.limit || 100000
         });
 
-        // Convert to requested format
-        let _content;
-        if (format === EXPORT_FORMAT.CSV) {
-          _content = this.convertToCSV(logs);
-        } else {
-          _content = this.convertToJSON(logs);
-        }
+        // Serialise via the shared export pipeline
+        ExportService.serializeRows(logs, format, { columns: this.CSV_COLUMNS });
 
         // In production, save to file storage (S3, GCS, etc.)
         // For now, we'll just mark as completed
@@ -793,12 +786,13 @@ class AuditLogExportService {
    * @returns {{ url: string, expiresAt: string }}
    */
   static buildSignedDownloadUrl(jobId, principalId, format) {
-    const ttlMs = parseInt(process.env.SIGNED_URL_EXPIRY_MS || String(SignedUrlService.DEFAULT_TTL_MS), 10);
-    const signed = SignedUrlService.sign({ resource: 'audit-export', resourceId: jobId, principalId, ttlMs });
-    return {
-      url: `/admin/audit-logs/export/${jobId}/download?${SignedUrlService.toQueryString(signed)}&format=${format}`,
-      expiresAt: signed.expiresAt,
-    };
+    return ExportService.buildSignedDownloadUrl({
+      resource: 'audit-export',
+      resourceId: jobId,
+      principalId,
+      format,
+      basePath: `/admin/audit-logs/export/${jobId}/download`,
+    });
   }
 
   /**
@@ -822,26 +816,21 @@ class AuditLogExportService {
       return { pending: true, status: row.status };
     }
 
-    // Check if signed URL has expired; regenerate if so
-    if (row.signed_url_expires_at && new Date(row.signed_url_expires_at) < new Date()) {
-      const fmt = options.format || row.format;
-      const { url: signedUrl, expiresAt } = this.buildSignedDownloadUrl(jobId, row.api_key_id, fmt);
-
-      await Database.run(
-        `UPDATE audit_log_exports SET signed_url = ?, signed_url_expires_at = ?, updated_at = ? WHERE export_id = ?`,
-        [signedUrl, expiresAt, new Date().toISOString(), jobId]
-      );
-
-      return { jobId, signedUrl, expiresAt, format: fmt, recordCount: row.record_count };
-    }
-
-    return {
-      jobId: row.export_id,
+    return ExportService.resolveSignedDownloadUrl({
+      jobId,
+      principalId: row.api_key_id,
+      format: options.format || row.format,
       signedUrl: row.signed_url,
       expiresAt: row.signed_url_expires_at,
-      format: options.format || row.format,
-      recordCount: row.record_count
-    };
+      recordCount: row.record_count,
+      buildUrl: (fmt) => this.buildSignedDownloadUrl(jobId, row.api_key_id, fmt),
+      persist: async (signedUrl, expiresAt) => {
+        await Database.run(
+          `UPDATE audit_log_exports SET signed_url = ?, signed_url_expires_at = ?, updated_at = ? WHERE export_id = ?`,
+          [signedUrl, expiresAt, new Date().toISOString(), jobId]
+        );
+      },
+    });
   }
 }
 

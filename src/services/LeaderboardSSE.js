@@ -12,6 +12,7 @@
 
 const SseManager = require('../services/SseManager');
 const StatsService = require('./LeaderboardStatsService');
+const AggregationService = require('./AggregationService');
 const donationEvents = require('../events/donationEvents');
 const Wallet = require('../models/wallet');
 const log = require('../utils/log');
@@ -27,6 +28,21 @@ const ANON_NAME = 'Anonymous Donor';
 
 // ─── Window helpers ───────────────────────────────────────────────────────────
 
+/**
+ * Resolve the UTC time window for a leaderboard window name using the
+ * shared AggregationService helpers so SSE and REST agree on boundaries.
+ *
+ * @param {string} window - 'daily' | 'weekly' | 'all-time'
+ * @returns {{ start: Date|null, end: Date }}
+ */
+function getWindowRange(window) {
+  if (!WINDOWS.includes(window)) {
+    throw new Error(`Invalid window. Must be one of: ${WINDOWS.join(', ')}`);
+  }
+  if (window === 'daily') return AggregationService.getDailyWindow();
+  if (window === 'weekly') return AggregationService.getWeeklyWindow();
+  return AggregationService.getAllTimeWindow();
+}
 
 // ─── Anonymization ────────────────────────────────────────────────────────────
 
@@ -78,6 +94,9 @@ function computeLeaderboard(window, limit = 10) {
   const periodMap = { daily: 'daily', weekly: 'weekly', 'all-time': 'all' };
   const period = periodMap[window];
 
+  // Resolve the shared UTC window so SSE uses the same boundaries as REST.
+  const range = getWindowRange(window);
+
   const optedOut = getOptedOutAddresses();
 
   const donors = StatsService.getDonorLeaderboard(period, limit)
@@ -86,7 +105,7 @@ function computeLeaderboard(window, limit = 10) {
   const recipients = StatsService.getRecipientLeaderboard(period, limit)
     .map(e => anonymize(e, 'recipient', optedOut));
 
-  return { donors, recipients, window };
+  return { donors, recipients, window, range };
 }
 
 // ─── Snapshot ─────────────────────────────────────────────────────────────────
@@ -103,6 +122,23 @@ function getSnapshot(window, limit = 10) {
   return { ...data, generatedAt: new Date().toISOString() };
 }
 
+/**
+ * Return the shared cached leaderboard snapshot for the given window.
+ * Delegates to LeaderboardStatsService so SSE and REST share cached totals.
+ *
+ * @param {string} window - 'daily' | 'weekly' | 'all-time'
+ * @param {number} [limit=10]
+ * @returns {Object}
+ */
+function getCachedSnapshot(window, limit = 10) {
+  const periodMap = { daily: 'daily', weekly: 'weekly', 'all-time': 'all' };
+  const period = periodMap[window];
+  if (!period) {
+    throw new Error(`Invalid window. Must be one of: ${WINDOWS.join(', ')}`);
+  }
+  return StatsService.getLeaderboardSnapshot(period, limit);
+}
+
 // ─── SSE broadcast ────────────────────────────────────────────────────────────
 
 /**
@@ -117,6 +153,7 @@ function broadcastAll() {
         type: 'rank_change',
         window,
         timestamp: new Date().toISOString(),
+        range: data.range,
         donors: data.donors,
         recipients: data.recipients,
       });
@@ -202,6 +239,8 @@ module.exports = {
   getConnectionStats,
   computeLeaderboard,
   getSnapshot,
+  getCachedSnapshot,
+  getWindowRange,
   broadcastAll,
   LEADERBOARD_EVENT,
   WINDOWS,
