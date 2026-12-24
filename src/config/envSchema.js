@@ -419,6 +419,36 @@ const ENV_VAR_PATTERNS = [
 /** Variables set by tooling rather than operators; exempt from documentation. */
 const IMPLICIT_ENV_VARS = new Set(['npm_package_version']);
 
-const GROUPS = [...new Set(ENV_VARS.map((v) => v.group))];
+/**
+ * Secret file variants (#2283)
+ *
+ * For every variable marked `secret: true`, a `<NAME>_FILE` variable is
+ * accepted: its value is a path to a file whose trimmed contents become the
+ * value of `<NAME>`. Setting both `<NAME>` and `<NAME>_FILE` is a startup error.
+ */
+const SECRET_FILE_VARS = ENV_VARS.filter((v) => v.secret === true).map((v) => ({
+  group: v.group,
+  name: `${v.name}_FILE`,
+  type: 'string',
+  secretFile: true,
+  secretFor: v.name,
+  description: `Path to a file whose trimmed contents become the value of \`${v.name}\`. Setting both \`${v.name}\` and \`${v.name}_FILE\` is a startup error`,
+}));
 
-module.exports = { ENV_VARS, ENV_VAR_PATTERNS, IMPLICIT_ENV_VARS, GROUPS };
+const ALL_ENV_VARS = [...ENV_VARS, ...SECRET_FILE_VARS];
+
+const GROUPS = [...new Set(ALL_ENV_VARS.map((v) => v.group))];
+
+/** Returns the generated `<NAME>_FILE` entries for all secret variables. */
+function getSecretFileVars() {
+  return SECRET_FILE_VARS;
+}
+
+module.exports = {
+  ENV_VARS: ALL_ENV_VARS,
+  SECRET_FILE_VARS,
+  getSecretFileVars,
+  ENV_VAR_PATTERNS,
+  IMPLICIT_ENV_VARS,
+  GROUPS,
+};

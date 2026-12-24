@@ -1,27 +1,49 @@
 # API Flow Diagrams
 
+> These diagrams describe the current request pipeline and background processing.
+> For the full architecture overview (middleware order, data stores, leader election)
+> see [`docs/architecture/`](./architecture/README.md).
+
 ## One-Time Donation Flow
 
 ```mermaid
 sequenceDiagram
+    autonumber
     participant Client
+    participant MW as Middleware Pipeline
     participant API as Express API
-    participant Service as Stellar Service
+    participant Service as Donation Service
+    participant Soroban as Soroban / Stellar Service
     participant Horizon as Horizon API
     participant Stellar as Stellar Network
-    participant DB as SQLite Database
+    participant DB as Database
+    participant Hook as Webhook Dispatcher
+    participant Receipt as Receipt Generator
 
-    Client->>API: POST /donations
-    API->>API: Validate request
-    API->>Service: Create donation
-    Service->>Horizon: Submit transaction
-    Horizon->>Stellar: Process on blockchain
+    Client->>MW: POST /donations
+    MW->>MW: requestId, logging, security headers, CORS
+    MW->>MW: JSON body parser + validation
+    MW->>MW: rate limiting + idempotency key check
+    MW->>MW: authentication / API key
+    MW->>API: Forward validated request
+    API->>Service: createDonation(payload)
+    Service->>DB: Insert donation (status = pending)
+    DB-->>Service: donationId
+    Service->>Soroban: Build + sign transaction
+    Soroban->>Horizon: Submit transaction
+    Horizon->>Stellar: Process on-chain
     Stellar-->>Horizon: Transaction confirmed
-    Horizon-->>Service: Transaction result
-    Service->>DB: Record transaction
+    Horizon-->>Soroban: Transaction result (hash, ledger)
+    Soroban-->>Service: Confirmation
+    Service->>DB: Update donation (status = confirmed, txHash)
     DB-->>Service: Success
-    Service-->>API: Transaction details
-    API-->>Client: 201 Created (transaction ID)
+    Service->>Receipt: generateReceipt(donationId)
+    Receipt->>DB: Persist receipt record
+    Receipt-->>Service: Receipt URL / payload
+    Service->>Hook: enqueue donation.confirmed event
+    Hook->>Client: POST webhook (signed, retried on failure)
+    Service-->>API: Donation details + receipt
+    API-->>Client: 201 Created (transaction ID, receipt)
 ```
 
 ## Recurring Donation Creation Flow
@@ -140,23 +162,27 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Start([npm start]) --> LoadEnv[Load Environment Variables]
-    LoadEnv --> InitExpress[Initialize Express App]
-    InitExpress --> LoadMiddleware[Load Middleware:<br/>- JSON parser<br/>- Logger<br/>- Error handler]
-    LoadMiddleware --> RegisterRoutes[Register Routes:<br/>- /donations<br/>- /wallets<br/>- /stream<br/>- /stats]
-    RegisterRoutes --> ConnectDB{Database<br/>Exists?}
-    
-    ConnectDB -->|No| CreateDB[Run initDB.js]
-    CreateDB --> ConnectDB
-    
-    ConnectDB -->|Yes| StartServer[Start HTTP Server<br/>Port 3000]
-    StartServer --> StartScheduler[Start Recurring<br/>Donation Scheduler]
-    StartScheduler --> Ready([API Ready])
-    
+    Start([npm start]) --> Node[Run node src/app.js]
+    Node --> Checks[Run startup checks once<br/>src/utils/startupChecks.js]
+    Checks --> CheckOK{Checks pass?}
+    CheckOK -->|No| Exit([Exit with error])
+    CheckOK -->|Yes| LoadEnv[Load environment variables]
+    LoadEnv --> InitExpress[Initialize Express app]
+    InitExpress --> LoadMiddleware[Load middleware pipeline<br/>see docs/architecture]
+    LoadMiddleware --> RegisterRoutes[Register routes:<br/>REST, GraphQL, WebSocket, SSE, admin]
+    RegisterRoutes --> ConnectDB[Connect to data stores]
+    ConnectDB --> StartServer[Start HTTP server]
+    StartServer --> StartJobs[Start background jobs<br/>+ leader election]
+    StartJobs --> Ready([API Ready])
+
     style Start fill:#e1f5ff
     style Ready fill:#e8f5e9
-    style StartScheduler fill:#fff9c4
+    style StartJobs fill:#fff9c4
+    style Exit fill:#ffebee
 ```
+
+> `npm start` and the Docker image both run `node src/app.js`; startup checks are
+> executed exactly once inside the app. Use `npm run check` to run them on demand.
 
 ## Database Initialization Flow
 
@@ -189,31 +215,120 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    Client[Client Request] --> Middleware1[Logger Middleware]
-    Middleware1 --> Middleware2[JSON Parser]
-    Middleware2 --> Router[Express Router]
+    Client[Client Request] --> ReqId[Request ID / Logging]
+    ReqId --> Security[Security Headers + CORS]
+    Security --> Parser[JSON Parser]
+    Parser --> RateLimit[Rate Limiting]
+    RateLimit --> Auth[Authentication / API Key]
+    Auth --> Router[Express Router]
     Router --> Route{Route<br/>Match?}
-    
+
     Route -->|No| NotFound[404 Handler]
     Route -->|Yes| Handler[Route Handler]
-    
+
     Handler --> Service[Service Layer]
     Service --> DB[(Database)]
-    Service --> Stellar[Stellar Network]
-    
+    Service --> Stellar[Soroban / Stellar Network]
+
     DB --> Response[Build Response]
     Stellar --> Response
-    
+
     Response --> ErrorCheck{Error?}
     ErrorCheck -->|Yes| ErrorHandler[Error Handler]
     ErrorCheck -->|No| Success[Success Response]
-    
+
     ErrorHandler --> Client
     Success --> Client
     NotFound --> Client
-    
+
     style Client fill:#e1f5ff
     style Success fill:#e8f5e9
     style ErrorHandler fill:#ffebee
     style NotFound fill:#ffebee
+```
+
+## Admin Plane Flow
+
+```mermaid
+sequenceDiagram
+    participant Admin
+    participant API as Express API
+    participant Auth as Admin Auth Middleware
+    participant AdminSvc as Admin Service
+    participant DB as Database
+    participant Audit as Audit Log
+
+    Admin->>API: Request /admin/*
+    API->>Auth: Verify admin credentials / role
+    alt Unauthorized
+        Auth-->>Admin: 401 / 403
+    else Authorized
+        Auth->>AdminSvc: Dispatch admin operation
+        AdminSvc->>DB: Read / mutate state
+        DB-->>AdminSvc: Result
+        AdminSvc->>Audit: Record admin action
+        AdminSvc-->>API: Response payload
+        API-->>Admin: 200 OK
+    end
+```
+
+## GraphQL, WebSocket and SSE Surfaces
+
+```mermaid
+flowchart TD
+    Client[Client] --> REST[REST API]
+    Client --> GQL[GraphQL Endpoint]
+    Client --> WS[WebSocket Server]
+    Client --> SSE[SSE Stream]
+
+    GQL --> Resolvers[GraphQL Resolvers]
+    Resolvers --> Services[Service Layer]
+
+    WS --> WSAuth[WS Auth + Subscription Registry]
+    WSAuth --> PubSub[(Pub/Sub Bus)]
+
+    SSE --> SSEAuth[SSE Auth + Event Stream]
+    SSEAuth --> PubSub
+
+    Services --> DB[(Database)]
+    Services --> Stellar[Soroban / Stellar]
+    Services --> PubSub
+
+    PubSub --> WS
+    PubSub --> SSE
+
+    style Client fill:#e1f5ff
+    style PubSub fill:#fff9c4
+```
+
+## Background Jobs and Leader Election
+
+```mermaid
+flowchart TD
+    Start([Job Runner Tick]) --> Elect{Acquire / renew<br/>leader lock?}
+    Elect -->|No| Standby[Standby: skip jobs]
+    Standby --> Wait[Wait for next tick]
+
+    Elect -->|Yes| Leader[Leader instance]
+    Leader --> Recurring[Recurring donation scheduler]
+    Leader --> Webhooks[Webhook retry dispatcher]
+    Leader --> Reconciler[On-chain reconciliation /<br/>confirmation poller]
+    Leader --> Cleanup[Cleanup / expiry jobs]
+
+    Recurring --> DB[(Database)]
+    Webhooks --> DB
+    Reconciler --> Horizon[Horizon API]
+    Reconciler --> DB
+    Cleanup --> DB
+
+    Recurring --> PubSub[(Pub/Sub Bus)]
+    Reconciler --> PubSub
+    PubSub --> Clients[WebSocket / SSE clients]
+
+    Leader --> Wait
+    Wait --> Start
+
+    style Start fill:#e1f5ff
+    style Leader fill:#e8f5e9
+    style Standby fill:#fff9c4
 ```

@@ -22,9 +22,11 @@ const {
   DEFAULT_RETENTION_DAYS,
   DEFAULT_RETENTION_SCHEDULE,
 } = require('../constants');
+const fs = require('fs');
 const { getActiveEnvironment } = require('./stellarEnvironments');
 const { validateEnv } = require('./env');
 const { getDataDir, getDbPath, getBackupDir, getExportDir, getMaxmindDbPath } = require('./paths');
+const { envSchema } = require('./envSchema');
 
 /**
  * Configuration error class for clear error messages
@@ -149,6 +151,52 @@ const isValidIPOrCIDR = (ip) => {
 };
 
 /**
+ * Resolve `*_FILE` variants for every secret variable declared in envSchema.js.
+ *
+ * For each variable marked `secret: true`, if `<NAME>_FILE` is set, the file is
+ * read, its contents trimmed, and the result used as the value of `<NAME>`.
+ * Setting both `<NAME>` and `<NAME>_FILE` is a startup error, as is an
+ * unreadable secret file.
+ *
+ * Returns a shallow copy of the source env with resolved secrets applied so
+ * that downstream validation and config building see the secret transparently.
+ */
+const resolveSecretFiles = (sourceEnv = process.env) => {
+  const resolved = { ...sourceEnv };
+  const secretVars = Object.entries(envSchema || {})
+    .filter(([, schema]) => schema && schema.secret === true)
+    .map(([name]) => name);
+
+  for (const name of secretVars) {
+    const fileVar = `${name}_FILE`;
+    const filePath = resolved[fileVar];
+    if (filePath === undefined || filePath === null || filePath === '') {
+      continue;
+    }
+
+    const directValue = resolved[name];
+    if (directValue !== undefined && directValue !== null && directValue !== '') {
+      throw new ConfigurationError(
+        `Both ${name} and ${fileVar} are set. Provide only one of them.`
+      );
+    }
+
+    let contents;
+    try {
+      contents = fs.readFileSync(filePath, 'utf8');
+    } catch (error) {
+      throw new ConfigurationError(
+        `Failed to read secret file for ${name} from ${fileVar}="${filePath}": ${error.message}`
+      );
+    }
+
+    resolved[name] = contents.trim();
+  }
+
+  return resolved;
+};
+
+/**
  * Load and validate configuration
  */
 const loadConfig = () => {
@@ -156,6 +204,10 @@ const loadConfig = () => {
   const env = process.env.NODE_ENV || 'development';
   const isProduction = env === 'production';
   const isTest = env === 'test';
+
+  // Resolve *_FILE secret variants before any validation or config building.
+  const resolvedEnv = resolveSecretFiles(process.env);
+=======
 
   // Prevent mainnet operations in test environment
   const currentStellarEnv = (process.env.STELLAR_ENVIRONMENT || process.env.STELLAR_NETWORK || 'testnet').toLowerCase();
@@ -165,14 +217,14 @@ const loadConfig = () => {
 
   // Skip validation in test environment
   if (isTest) {
-    return buildConfig(env, isProduction, isTest);
+    return buildConfig(env, isProduction, isTest, resolvedEnv);
   }
 
   // Validate required variables
-  if (!process.env.API_KEYS || !process.env.API_KEYS.trim()) {
+  if (!resolvedEnv.API_KEYS || !resolvedEnv.API_KEYS.trim()) {
     errors.push('API_KEYS is required but was not set.');
   } else {
-    const keys = process.env.API_KEYS.split(',')
+    const keys = resolvedEnv.API_KEYS.split(',')
       .map(key => key.trim())
       .filter(Boolean);
     
@@ -181,21 +233,21 @@ const loadConfig = () => {
     }
   }
 
-  if (isProduction && (!process.env.ENCRYPTION_KEY || !process.env.ENCRYPTION_KEY.trim())) {
+  if (isProduction && (!resolvedEnv.ENCRYPTION_KEY || !resolvedEnv.ENCRYPTION_KEY.trim())) {
     errors.push('ENCRYPTION_KEY is required in production but was not set.');
   }
 
   // Validate PORT
-  if (process.env.PORT) {
+  if (resolvedEnv.PORT) {
     try {
-      parseInteger(process.env.PORT, 3000, 1, 65535, 'PORT');
+      parseInteger(resolvedEnv.PORT, 3000, 1, 65535, 'PORT');
     } catch (error) {
       errors.push(error.message);
     }
   }
 
   // Validate STELLAR_NETWORK (Legacy) or STELLAR_ENVIRONMENT (New)
-  const stellarEnvRaw = process.env.STELLAR_ENVIRONMENT || process.env.STELLAR_NETWORK;
+  const stellarEnvRaw = resolvedEnv.STELLAR_ENVIRONMENT || resolvedEnv.STELLAR_NETWORK;
   if (stellarEnvRaw) {
     const network = stellarEnvRaw.toLowerCase();
     if (!['testnet', 'mainnet'].includes(network) && !VALID_STELLAR_NETWORKS.includes(network)) {
@@ -206,9 +258,9 @@ const loadConfig = () => {
   }
 
   // Validate HORIZON_URL if provided
-  if (process.env.HORIZON_URL) {
+  if (resolvedEnv.HORIZON_URL) {
     try {
-      validateUrl(process.env.HORIZON_URL, 'HORIZON_URL');
+      validateUrl(resolvedEnv.HORIZON_URL, 'HORIZON_URL');
     } catch (error) {
       errors.push(error.message);
     }
@@ -217,30 +269,30 @@ const loadConfig = () => {
   // Validate boolean flags
   const booleanVars = ['MOCK_STELLAR', 'DEBUG_MODE', 'LOG_TO_FILE', 'LOG_VERBOSE'];
   for (const varName of booleanVars) {
-    if (process.env[varName] && process.env[varName] !== 'true' && process.env[varName] !== 'false') {
-      errors.push(`${varName} must be either "true" or "false". Received: "${process.env[varName]}".`);
+    if (resolvedEnv[varName] && resolvedEnv[varName] !== 'true' && resolvedEnv[varName] !== 'false') {
+      errors.push(`${varName} must be either "true" or "false". Received: "${resolvedEnv[varName]}".`);
     }
   }
 
   // Validate geo-blocking configuration
-  if (process.env.GEO_BLOCKED_COUNTRIES) {
-    const countries = process.env.GEO_BLOCKED_COUNTRIES.split(',').map(c => c.trim().toUpperCase());
+  if (resolvedEnv.GEO_BLOCKED_COUNTRIES) {
+    const countries = resolvedEnv.GEO_BLOCKED_COUNTRIES.split(',').map(c => c.trim().toUpperCase());
     const invalidCountries = countries.filter(c => !/^[A-Z]{2}$/.test(c));
     if (invalidCountries.length > 0) {
       errors.push(`GEO_BLOCKED_COUNTRIES contains invalid country codes: ${invalidCountries.join(', ')}`);
     }
   }
 
-  if (process.env.GEO_ALLOWED_COUNTRIES) {
-    const countries = process.env.GEO_ALLOWED_COUNTRIES.split(',').map(c => c.trim().toUpperCase());
+  if (resolvedEnv.GEO_ALLOWED_COUNTRIES) {
+    const countries = resolvedEnv.GEO_ALLOWED_COUNTRIES.split(',').map(c => c.trim().toUpperCase());
     const invalidCountries = countries.filter(c => !/^[A-Z]{2}$/.test(c));
     if (invalidCountries.length > 0) {
       errors.push(`GEO_ALLOWED_COUNTRIES contains invalid country codes: ${invalidCountries.join(', ')}`);
     }
   }
 
-  if (process.env.GEO_ALLOWED_IPS) {
-    const ips = process.env.GEO_ALLOWED_IPS.split(',').map(ip => ip.trim());
+  if (resolvedEnv.GEO_ALLOWED_IPS) {
+    const ips = resolvedEnv.GEO_ALLOWED_IPS.split(',').map(ip => ip.trim());
     const invalidIPs = ips.filter(ip => !isValidIPOrCIDR(ip));
     if (invalidIPs.length > 0) {
       errors.push(`GEO_ALLOWED_IPS contains invalid IP addresses/CIDR ranges: ${invalidIPs.join(', ')}`);
@@ -249,7 +301,7 @@ const loadConfig = () => {
 
   // Type/range/enum checks for every variable declared in envSchema.js (#1784).
   // Skip names already reported by the specific checks above.
-  for (const schemaError of validateEnv(process.env)) {
+  for (const schemaError of validateEnv(resolvedEnv)) {
     const name = schemaError.split(' ')[0];
     if (!errors.some((e) => e.startsWith(name + ' '))) errors.push(schemaError);
   }
@@ -279,13 +331,17 @@ const loadConfig = () => {
     throw new ConfigurationError(errorMessage, errors);
   }
 
-  return buildConfig(env, isProduction, isTest);
+  return buildConfig(env, isProduction, isTest, resolvedEnv);
 };
 
 /**
  * Build configuration object with all settings
  */
-const buildConfig = (env, isProduction, isTest) => {
+const buildConfig = (env, isProduction, isTest, sourceEnv = process.env) => {
+  // Resolve *_FILE secret variants so direct buildConfig callers also benefit.
+  const processEnv = resolveSecretFiles(sourceEnv);
+  const process = { env: processEnv };
+
   // Server configuration
   const server = {
     port: parseInteger(process.env.PORT, 3000, 1, 65535, 'PORT'),
@@ -593,4 +649,5 @@ module.exports.parseInteger = parseInteger;
 module.exports.parseFloat = parseFloat;
 module.exports.validateUrl = validateUrl;
 module.exports.isValidIPOrCIDR = isValidIPOrCIDR;
+module.exports.resolveSecretFiles = resolveSecretFiles;
 module.exports.ConfigurationError = ConfigurationError;

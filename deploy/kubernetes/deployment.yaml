@@ -47,10 +47,26 @@ spec:
             - name: GIT_COMMIT
               value: "unknown"
           envFrom:
-            - secretRef:
-                name: stellar-micro-donation-api-secrets
             - configMapRef:
                 name: stellar-micro-donation-api-config
+          # Secrets are mounted as files (Docker/Kubernetes secret-file
+          # convention) rather than injected as environment variables, so they
+          # do not leak via /proc/<pid>/environ, crash dumps or `docker inspect`.
+          # Each *_FILE variable points at a file whose trimmed contents become
+          # the value; setting both NAME and NAME_FILE is a startup error.
+          env:
+            - name: ENCRYPTION_KEY_FILE
+              value: /var/run/secrets/app/encryption-key
+            - name: JWT_SECRET_FILE
+              value: /var/run/secrets/app/jwt-secret
+            - name: KEK_FILE
+              value: /var/run/secrets/app/kek
+            - name: STELLAR_SIGNING_KEY_FILE
+              value: /var/run/secrets/app/stellar-signing-key
+            - name: SMTP_USER_FILE
+              value: /var/run/secrets/app/smtp-user
+            - name: SMTP_PASSWORD_FILE
+              value: /var/run/secrets/app/smtp-password
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -62,6 +78,10 @@ spec:
               mountPath: /data
             - name: tmp
               mountPath: /tmp
+            - name: secrets
+              mountPath: /var/run/secrets/app
+              readOnly: true
+=======
           resources:
             requests:
               cpu: "100m"
@@ -98,6 +118,24 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: secrets
+          secret:
+            secretName: stellar-micro-donation-api-secrets
+            defaultMode: 0400
+            items:
+              - key: encryption-key
+                path: encryption-key
+              - key: jwt-secret
+                path: jwt-secret
+              - key: kek
+                path: kek
+              - key: stellar-signing-key
+                path: stellar-signing-key
+              - key: smtp-user
+                path: smtp-user
+              - key: smtp-password
+                path: smtp-password
+=======
   volumeClaimTemplates:
     - metadata:
         name: data

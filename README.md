@@ -139,7 +139,7 @@ The full documentation index is at [docs/README.md](docs/README.md). Frequently 
 
 - [Quickstart](docs/quickstart.md): first run, end to end
 - [Configuration](docs/configuration.md): every environment variable
-- [Architecture](docs/architecture/architecture.md): components and data flow
+- [Architecture](docs/architecture/architecture.md): components and data flow, including Mermaid diagrams for middleware order, the donation lifecycle (request to on-chain confirmation, webhook and receipt), and background jobs with leader election
 - [Deployment](docs/deployment.md) and [Production deployment](docs/production-deployment.md)
 - [Troubleshooting](docs/developer-troubleshooting-guide.md) and [quick reference](docs/troubleshooting-quick-reference.md)
 - [API key rotation](docs/api-key-rotation.md)

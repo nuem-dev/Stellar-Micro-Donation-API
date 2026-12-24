@@ -587,15 +587,72 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 npm run generate-key
 ```
 
+### Secret files (`*_FILE` variants)
+
+Every variable marked **Secret** in the reference tables above also accepts a
+`<NAME>_FILE` variant (for example `ENCRYPTION_KEY_FILE`, `JWT_SECRET_FILE`,
+`SMTP_PASS_FILE`). When set, the file is read at startup and its **trimmed** contents
+become the value of `<NAME>`. This lets you mount secrets as files (Docker secrets,
+Kubernetes `Secret` volumes) instead of passing them through environment variables,
+which leak via `/proc/<pid>/environ`, crash dumps, child processes and `docker inspect`.
+
+- Setting **both** `<NAME>` and `<NAME>_FILE` is a **startup error** — pick one form.
+- The file must be readable by the process; an unreadable or missing file is a startup error.
+- Trailing newlines/whitespace are stripped, so files written by `echo` or mounted by
+  Kubernetes work as-is.
+
+Docker Compose example:
+
+```yaml
+services:
+  api:
+    image: stellar-donation-api
+    environment:
+      ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+    secrets:
+      - encryption_key
+      - jwt_secret
+
+secrets:
+  encryption_key:
+    file: ./secrets/encryption_key.txt
+  jwt_secret:
+    file: ./secrets/jwt_secret.txt
+```
+
+Kubernetes example:
+
+```yaml
+spec:
+  containers:
+    - name: api
+      env:
+        - name: ENCRYPTION_KEY_FILE
+          value: /etc/secrets/encryption_key
+        - name: JWT_SECRET_FILE
+          value: /etc/secrets/jwt_secret
+      volumeMounts:
+        - name: app-secrets
+          mountPath: /etc/secrets
+          readOnly: true
+  volumes:
+    - name: app-secrets
+      secret:
+        secretName: stellar-donation-api-secrets
+```
+
 ---
 
 ## 26. Startup Configuration Validation (#1234)
 
-`npm start` runs `npm run validate-env` (and the boot sequence in `src/app.js` runs the
-same checks again with `exitOnFailure`) before the HTTP port is bound. Invalid or missing
-**required** configuration aborts startup with a non-zero exit code and a message naming
-the offending variable; misconfigured **optional** configuration logs a `⚠ WARN` and starts
-with defaults.
+`npm start` runs `node src/app.js` directly. The boot sequence in `src/app.js` runs the
+startup checks once (with `exitOnFailure`) before the HTTP port is bound — there is no
+separate `validate-env` step, so the checks execute exactly once on `npm start` and in
+Docker. To run the checks on demand without booting the server, use `npm run check`.
+Invalid or missing **required** configuration aborts startup with a non-zero exit code and
+a message naming the offending variable; misconfigured **optional** configuration logs a
+`⚠ WARN` and starts with defaults.
 
 ### Hard failures (startup aborts)
 

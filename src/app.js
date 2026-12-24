@@ -122,6 +122,11 @@ if (require.main === module) {
   // process.exit(1) itself when any hard-required check fails, so startServer
   // only runs once every check has passed. Test mode skips the gate, matching
   // the config layer (src/config/index.js) which skips validation for tests.
+  //
+  // #2282: this is the ONLY place startup checks run during boot. `npm start`
+  // (and the Docker image) invoke `node src/app.js` directly, so the checks are
+  // executed exactly once per process; `npm run check` remains available for
+  // running them on demand.
   if ((process.env.NODE_ENV || '').toLowerCase() === 'test') {
     boot();
   } else {
