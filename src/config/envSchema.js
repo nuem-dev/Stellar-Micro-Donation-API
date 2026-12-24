@@ -68,6 +68,8 @@ const ENV_VARS = [
   { group: G0, name: 'SHUTDOWN_TIMEOUT', type: 'integer', deprecated: 'use `SHUTDOWN_TIMEOUT_MS`', description: 'Deprecated alias for `SHUTDOWN_TIMEOUT_MS` (milliseconds). Read only when `SHUTDOWN_TIMEOUT_MS` is unset' },
   { group: G0, name: 'SHUTDOWN_TIMEOUT_MS', type: 'integer', default: 30000, min: 1, deprecatedAliases: ['SHUTDOWN_TIMEOUT'], description: 'Milliseconds to wait for graceful shutdown before force-exit' },
   { group: G0, name: 'STARTUP_REQUIRE_HORIZON', type: 'boolean', default: false, description: 'When `true`, startup fails if the Horizon connectivity check fails instead of only logging a warning' },
+  // #2213: what happens when an optional router (GraphQL, Swagger) fails to mount.
+  { group: G0, name: 'OPTIONAL_ROUTE_MOUNT_POLICY', type: 'enum', default: 'auto', enum: ['auto', 'warn', 'degraded', 'strict'], description: 'Behaviour when an optional router (GraphQL, Swagger UI) fails to mount. `strict` aborts startup; `degraded` starts and reports `/health` as degraded; `warn` starts and only reports the failure. Every mode lists failed mounts in `/health` and counts them in `route_mount_failures_total{name}`. `auto` is `strict` when `NODE_ENV=production` and `warn` otherwise' },
   { group: G0, name: 'TRUSTED_PROXIES', type: 'string', default: 'loopback', description: 'Comma-separated list of trusted proxy IPs/CIDRs. Passed to Express `trust proxy`. Set to the address of your load balancer in production. Safe example: `TRUSTED_PROXIES=10.244.0.0/16`' },
   // HSTS is sent only when NODE_ENV=production (#1956). Preload is opt-in because
   // it asserts the whole registrable domain belongs to HTTPS-only hosts.
@@ -270,6 +272,7 @@ const ENV_VARS = [
   { group: G9, name: 'CACHE_MAX_SIZE', type: 'integer', default: 10000, example: '1000', description: 'Maximum number of entries in the shared in-memory LRU cache' },
   { group: G9, name: 'FEDERATION_CACHE_CLEANUP_INTERVAL_MS', type: 'integer', default: 300000, description: 'Interval (ms) between federation cache cleanup passes' },
   { group: G9, name: 'FEDERATION_CACHE_MAX_SIZE', type: 'integer', default: 5000, description: 'Maximum number of cached federation records' },
+  { group: G9, name: 'FEDERATION_CACHE_MAX_ENTRIES', type: 'integer', default: 1000, min: 1, description: 'Maximum entries kept in the federation lookup route cache' },
   { group: G9, name: 'FEDERATION_CACHE_TTL', type: 'integer', default: 300, description: 'TTL (seconds) for Stellar federation record lookups' },
   { group: G9, name: 'LEADERBOARD_CACHE_TTL_SECONDS', type: 'integer', default: 60, min: 1, description: 'TTL (seconds) of the leaderboard stats cache' },
   { group: G9, name: 'STATS_CACHE_TTL_SECONDS', type: 'integer', default: 60, description: 'TTL (seconds) for the donation stats cache' },

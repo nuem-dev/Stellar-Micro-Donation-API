@@ -17,6 +17,7 @@ const { bestEffort } = require('../../utils/bestEffort');
 
 const express = require('express');
 const { clientErrorMessage } = require('../../utils/clientErrorMessage');
+const { readEnv } = require('../../config/env');
 const router = express.Router();
 
 const requireApiKey = require('../../middleware/apiKey');
@@ -566,7 +567,7 @@ router.post('/bulk', ...authenticatedCreateGuards(ENDPOINT_LIMITS.batchDonation)
     for (let i = 0; i < donations.length; i++) timestamps.push(now);
     router._bulkQuota.set(quotaKey, timestamps);
 
-    const CONCURRENCY = parseInt(process.env.BULK_DONATION_CONCURRENCY || '5', 10);
+    const CONCURRENCY = parseInt(readEnv('BULK_DONATION_CONCURRENCY') || '5', 10);
     const IdempotencyService = require('../../services/IdempotencyService');
     const idempotencySvc = new IdempotencyService();
 

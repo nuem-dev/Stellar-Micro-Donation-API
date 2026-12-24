@@ -9,6 +9,7 @@
 'use strict';
 
 const express = require('express');
+const { readEnv } = require('../../config/env');
 const router = express.Router();
 const multer = require('multer');
 const { requireAdmin } = require('../../middleware/rbac');
@@ -19,12 +20,12 @@ const BulkWalletImportService = require('../../services/BulkWalletImportService'
 const bulkWalletImportService = new BulkWalletImportService();
 
 function getBulkMaxBytes() {
-  const parsed = parseInt(process.env.BULK_IMPORT_MAX_SIZE_BYTES || '1048576', 10);
+  const parsed = parseInt(readEnv('BULK_IMPORT_MAX_SIZE_BYTES') || '1048576', 10);
   return isNaN(parsed) ? 1048576 : parsed;
 }
 
 function getBulkMaxRows() {
-  const parsed = parseInt(process.env.BULK_IMPORT_MAX_ROWS || '1000', 10);
+  const parsed = parseInt(readEnv('BULK_IMPORT_MAX_ROWS') || '1000', 10);
   return isNaN(parsed) ? 1000 : parsed;
 }
 
@@ -96,7 +97,7 @@ router.post(
       });
     }
 
-    const batchSize = req.body?.batchSize || process.env.BULK_IMPORT_BATCH_SIZE;
+    const batchSize = req.body?.batchSize || readEnv('BULK_IMPORT_BATCH_SIZE');
     const actorId = req.apiKey?.id || req.user?.id || 'admin';
 
     const job = bulkWalletImportService.createJob({

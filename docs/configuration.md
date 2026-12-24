@@ -51,7 +51,7 @@ npm run config:check      # what CI runs: schema covers src/, generated files ar
 22. [Shared State (Multi-Instance)](#22-shared-state-multi-instance)
 23. [GraphQL](#23-graphql)
 
-294 variables are declared. Further topics follow the reference below.
+295 variables are declared. Further topics follow the reference below.
 
 ---
 
@@ -67,6 +67,7 @@ npm run config:check      # what CI runs: schema covers src/, generated files ar
 | `SHUTDOWN_TIMEOUT` | integer | — | no | Deprecated alias for `SHUTDOWN_TIMEOUT_MS` (milliseconds). Read only when `SHUTDOWN_TIMEOUT_MS` is unset **Deprecated** — use `SHUTDOWN_TIMEOUT_MS`. |
 | `SHUTDOWN_TIMEOUT_MS` | integer | `30000` | no | Milliseconds to wait for graceful shutdown before force-exit Minimum: 1. |
 | `STARTUP_REQUIRE_HORIZON` | boolean | `false` | no | When `true`, startup fails if the Horizon connectivity check fails instead of only logging a warning |
+| `OPTIONAL_ROUTE_MOUNT_POLICY` | enum (auto \| warn \| degraded \| strict) | `auto` | no | Behaviour when an optional router (GraphQL, Swagger UI) fails to mount. `strict` aborts startup; `degraded` starts and reports `/health` as degraded; `warn` starts and only reports the failure. Every mode lists failed mounts in `/health` and counts them in `route_mount_failures_total{name}`. `auto` is `strict` when `NODE_ENV=production` and `warn` otherwise |
 | `TRUSTED_PROXIES` | string | `loopback` | no | Comma-separated list of trusted proxy IPs/CIDRs. Passed to Express `trust proxy`. Set to the address of your load balancer in production. Safe example: `TRUSTED_PROXIES=10.244.0.0/16` |
 | `HSTS_MAX_AGE` | integer | `31536000` | no | Strict-Transport-Security `max-age` in seconds. Sent only when `NODE_ENV=production` Minimum: 0. |
 | `HSTS_INCLUDE_SUBDOMAINS` | boolean | `true` | no | Add `includeSubDomains` to Strict-Transport-Security. Sent only when `NODE_ENV=production` |
@@ -311,6 +312,7 @@ npm run config:check      # what CI runs: schema covers src/, generated files ar
 | `CACHE_MAX_SIZE` | integer | `10000` | no | Maximum number of entries in the shared in-memory LRU cache |
 | `FEDERATION_CACHE_CLEANUP_INTERVAL_MS` | integer | `300000` | no | Interval (ms) between federation cache cleanup passes |
 | `FEDERATION_CACHE_MAX_SIZE` | integer | `5000` | no | Maximum number of cached federation records |
+| `FEDERATION_CACHE_MAX_ENTRIES` | integer | `1000` | no | Maximum entries kept in the federation lookup route cache Minimum: 1. |
 | `FEDERATION_CACHE_TTL` | integer | `300` | no | TTL (seconds) for Stellar federation record lookups |
 | `LEADERBOARD_CACHE_TTL_SECONDS` | integer | `60` | no | TTL (seconds) of the leaderboard stats cache Minimum: 1. |
 | `STATS_CACHE_TTL_SECONDS` | integer | `60` | no | TTL (seconds) for the donation stats cache |
@@ -699,6 +701,29 @@ All outbound HTTP requests (webhooks, IPFS pinning, federation lookups) are vali
   attacks.
 
 Affected callers: `WebhookService`, `src/utils/ipfs.js`, `src/utils/federation.js`.
+
+---
+
+## 28. Optional Route Mounts (#2213)
+
+The GraphQL endpoint (`/graphql`) and the OpenAPI / Swagger UI are mounted through
+`mountOptional()` in `src/bootstrap/routes.js`. If one of them throws while mounting (for
+example because a module is missing), `OPTIONAL_ROUTE_MOUNT_POLICY` decides what happens:
+
+| Policy | Startup | `/health` | `/health/ready` |
+|---|---|---|---|
+| `strict` | aborts with a `ROUTE_MOUNT_FAILED` error naming the router | — | — |
+| `degraded` | continues | status `degraded` (HTTP 503), failed routers listed | `ready`, with `degraded: true` and the failed routers |
+| `warn` | continues | status unchanged, failed routers listed | `ready`, with `degraded: true` and the failed routers |
+| `auto` (default) | `strict` when `NODE_ENV=production`, otherwise `warn` | | |
+
+In every mode the failure is logged at error level and counted in the Prometheus counter
+`route_mount_failures_total{name}`, so it can be alerted on. Anonymous `/health` callers see
+only the router names in `routeMountFailures`; admin callers also see the error message and
+time.
+
+To let a production instance start without a broken optional router, set
+`OPTIONAL_ROUTE_MOUNT_POLICY=degraded` and alert on `route_mount_failures_total > 0`.
 
 ---
 

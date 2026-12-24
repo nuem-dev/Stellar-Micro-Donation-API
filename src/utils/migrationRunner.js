@@ -12,18 +12,19 @@ const path = require('path');
 const crypto = require('crypto');
 const db = require('./database');
 const log = require('./log');
+const { readEnv } = require('../config/env');
 
 const MIGRATIONS_DIR = path.join(__dirname, '../migrations');
 
 /**
  * Maximum time (ms) to wait for the migration lock before giving up.
  */
-const LOCK_TIMEOUT_MS = parseInt(process.env.MIGRATION_LOCK_TIMEOUT_MS, 10) || 30000;
+const LOCK_TIMEOUT_MS = parseInt(readEnv('MIGRATION_LOCK_TIMEOUT_MS'), 10) || 30000;
 
 /**
  * How often (ms) to poll when waiting for the migration lock.
  */
-const LOCK_POLL_INTERVAL_MS = parseInt(process.env.MIGRATION_LOCK_POLL_INTERVAL_MS, 10) || 500;
+const LOCK_POLL_INTERVAL_MS = parseInt(readEnv('MIGRATION_LOCK_POLL_INTERVAL_MS'), 10) || 500;
 
 /**
  * A unique instance identifier so we can tell who holds the lock.

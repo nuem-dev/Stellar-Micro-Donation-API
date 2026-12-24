@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * check-test-naming.js (#1175)
+ * check-test-naming.js (#1175, #2216)
  *
  * Scans the tests/ directory for files that match legacy issue-slug naming
  * patterns.  Used as a lightweight CI gate so no new legacy-named files land
@@ -31,12 +31,24 @@ const STRICT = process.argv.includes('--strict');
 // ─── Legacy patterns (issue-slug naming) ─────────────────────────────────────
 // A file is "legacy-named" if its basename matches any of these patterns.
 const LEGACY_PATTERNS = [
-  // issue-NNN or issues-NNN style (anywhere in the tests tree)
-  /^issue-\d+/i,
-  /^issues-\d+/i,
-  // feature-slug style at the repo root tests/ level (not inside a subdirectory)
-  /^add-/i,
+  // "issue"/"issues" as a word anywhere in the name: issue-NNN, issues-NNN,
+  // foo-issue-NNN (#2216).  Words such as "issuer" or "issuance" are allowed.
+  /(^|[-_.])issues?(\d|[-_.]|$)/i,
+  // Leading issue number: 1761-collision-proof-naming.test.js.  Migration
+  // suites named after a migration file use an underscore (029_add_x) and
+  // are not matched.
+  /^\d{3,}-/,
+  // Trailing issue number: campaign-progress-779.test.js,
+  // security-1122-1125.test.js.  Name the suite after the behaviour and keep
+  // the issue number in a describe() title or comment if it is useful.
+  /-\d{3,}(-\d+)*(\.[a-z0-9-]+)?\.test\.js$/i,
+  // Task / spec titles instead of behaviour (#2216)
+  /^(add|implement|fix|simple-fix|support-for)-/i,
 ];
+
+// Directories that must not hold test suites at all (#2216).  Issue-numbered
+// bundles belong in the feature folder of the module they cover.
+const FORBIDDEN_DIRS = new Set(['issues']);
 
 // ─── Known-legacy whitelist ───────────────────────────────────────────────────
 // Files that were already in the repo when this rule was introduced.
@@ -81,6 +93,7 @@ const allTestFiles = walk(TESTS_DIR);
 const legacyFiles = [];
 const newViolations = [];
 const rootViolations = [];
+const dirViolations = [];
 
 for (const absPath of allTestFiles) {
   const relPath = path.relative(path.join(__dirname, '..'), absPath).replace(/\\/g, '/');
@@ -89,6 +102,12 @@ for (const absPath of allTestFiles) {
   // (b) No test files directly under tests/ (except setup files).
   if (path.dirname(relPath) === 'tests' && !ALLOWED_ROOT_TEST_FILES.has(relPath)) {
     rootViolations.push(relPath);
+  }
+
+  // (c) No suites in forbidden directories such as tests/issues/.
+  const segments = path.dirname(relPath).split('/').slice(1);
+  if (segments.some((seg) => FORBIDDEN_DIRS.has(seg))) {
+    dirViolations.push(relPath);
   }
 
   // (a) Legacy issue-slug naming is never allowed.
@@ -114,7 +133,18 @@ if (rootViolations.length > 0) {
   );
 }
 
-if (legacyFiles.length === 0 && rootViolations.length === 0) {
+if (dirViolations.length > 0) {
+  console.error(`\n❌  ${dirViolations.length} test file(s) found in a forbidden directory:\n`);
+  for (const f of dirViolations) {
+    console.error(`  ❌ ${f}`);
+  }
+  console.error(
+    '\n   tests/issues/ is not a feature folder.  Move each suite next to the\n' +
+    '   module it covers (tests/donations/, tests/middleware/, …).\n'
+  );
+}
+
+if (legacyFiles.length === 0 && rootViolations.length === 0 && dirViolations.length === 0) {
   console.log('✅  No legacy-named test files found.');
   process.exit(0);
 }
@@ -135,7 +165,7 @@ if (newViolations.length > 0) {
   );
 }
 
-if (newViolations.length > 0 || rootViolations.length > 0) {
+if (newViolations.length > 0 || rootViolations.length > 0 || dirViolations.length > 0) {
   process.exit(1);
 }
 

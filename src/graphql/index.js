@@ -29,26 +29,26 @@ const log = require('../utils/log');
 const { validateKey } = require('../models/apiKeys');
 const { securityConfig } = require('../config/securityConfig');
 const { parseLanguage, getMessage } = require('../utils/i18n');
-const { env } = require('../config/env');
+const { env, readEnv } = require('../config/env');
 const { streamConnectionsActive, streamConnectionsRejectedTotal } = require('../utils/metrics');
 const { createTokenBucket } = require('../utils/tokenBucket');
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 /** Maximum allowed query depth to prevent deeply nested abuse */
-const MAX_QUERY_DEPTH = parseInt(process.env.GRAPHQL_MAX_DEPTH || '6', 10);
+const MAX_QUERY_DEPTH = parseInt(readEnv('GRAPHQL_MAX_DEPTH') || '6', 10);
 
 /**
  * Default complexity budget.  Configurable via GRAPHQL_MAX_COMPLEXITY env var.
  * Each scalar/leaf field costs 1 point; list fields cost a multiplier (default 10).
  */
-const MAX_QUERY_COMPLEXITY = parseInt(process.env.GRAPHQL_MAX_COMPLEXITY || '1000', 10);
+const MAX_QUERY_COMPLEXITY = parseInt(readEnv('GRAPHQL_MAX_COMPLEXITY') || '1000', 10);
 
 /**
  * Per-field complexity cost multiplier for list fields.
  * Configurable via GRAPHQL_LIST_FIELD_COST env var.
  */
-const LIST_FIELD_COST = parseInt(process.env.GRAPHQL_LIST_FIELD_COST || '10', 10);
+const LIST_FIELD_COST = parseInt(readEnv('GRAPHQL_LIST_FIELD_COST') || '10', 10);
 
 /**
  * Names of fields considered "list" fields for complexity scoring.

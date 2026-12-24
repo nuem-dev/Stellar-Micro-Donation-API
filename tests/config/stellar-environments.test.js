@@ -21,7 +21,7 @@ describe('stellarEnvironments — getActiveEnvironment()', () => {
   beforeEach(() => {
     VARS.forEach(k => { saved[k] = process.env[k]; delete process.env[k]; });
     jest.resetModules();
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
     ({ getActiveEnvironment } = require('../../src/config/stellarEnvironments'));
   });
 
@@ -82,8 +82,9 @@ describe('stellarEnvironments — getActiveEnvironment()', () => {
     process.env.STELLAR_ENVIRONMENT = 'testnet';
     process.env.HORIZON_URL = 'https://horizon.stellar.org'; // mainnet URL on testnet
     getActiveEnvironment();
-    expect(console.warn).toHaveBeenCalledWith(
-      expect.stringContaining('does not match')
+    expect(process.emitWarning).toHaveBeenCalledWith(
+      expect.stringContaining('does not match'),
+      expect.objectContaining({ code: 'HORIZON_URL_NETWORK_MISMATCH' })
     );
   });
 
@@ -91,20 +92,27 @@ describe('stellarEnvironments — getActiveEnvironment()', () => {
     process.env.STELLAR_ENVIRONMENT = 'testnet';
     process.env.HORIZON_URL = 'https://horizon-testnet.stellar.org';
     getActiveEnvironment();
-    expect(console.warn).not.toHaveBeenCalled();
+    expect(process.emitWarning).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ code: 'HORIZON_URL_NETWORK_MISMATCH' })
+    );
   });
 
   it('emits no warning when HORIZON_URL is not set', () => {
     process.env.STELLAR_ENVIRONMENT = 'testnet';
     getActiveEnvironment();
-    expect(console.warn).not.toHaveBeenCalled();
+    expect(process.emitWarning).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ code: 'HORIZON_URL_NETWORK_MISMATCH' })
+    );
   });
 
   it('warning message includes the override URL, network name, and expected URL', () => {
     process.env.STELLAR_ENVIRONMENT = 'futurenet';
     process.env.HORIZON_URL = 'https://custom.horizon.example.com';
     getActiveEnvironment();
-    const msg = console.warn.mock.calls[0][0];
+    const [msg] = process.emitWarning.mock.calls
+      .find(([, opts]) => opts && opts.code === 'HORIZON_URL_NETWORK_MISMATCH');
     expect(msg).toContain('https://custom.horizon.example.com');
     expect(msg).toContain('futurenet');
     expect(msg).toContain('https://horizon-futurenet.stellar.org');

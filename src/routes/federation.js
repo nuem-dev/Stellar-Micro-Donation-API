@@ -21,6 +21,7 @@ const { bestEffort } = require('../utils/bestEffort');
 
 const express = require('express');
 const StellarSdk = require('@stellar/stellar-sdk');
+const { readEnv } = require('../config/env');
 const router = express.Router();
 const log = require('../utils/log');
 const config = require('../config');
@@ -35,7 +36,7 @@ const FederationRecordService = require('../services/FederationRecordService');
  */
 async function seedFederationRecordsFromEnv() {
   try {
-    const raw = process.env.FEDERATION_RECORDS;
+    const raw = readEnv('FEDERATION_RECORDS');
     if (!raw) return;
     const parsed = JSON.parse(raw);
     for (const [name, value] of Object.entries(parsed)) {
@@ -71,7 +72,7 @@ seedFederationRecordsFromEnv().catch(bestEffort('src/routes/federation.js:53'));
 // It is populated from the env var for compatibility but the GET /federation route reads from the DB.
 const federationRegistry = new Map();
 try {
-  const raw = process.env.FEDERATION_RECORDS;
+  const raw = readEnv('FEDERATION_RECORDS');
   if (raw) {
     const parsed = JSON.parse(raw);
     for (const [name, value] of Object.entries(parsed)) {
@@ -90,7 +91,7 @@ try {
 function renderStellarToml({ domain, scheme, host, signingPublicKey }) {
   const federationUrl = `${scheme}://${domain}/federation`;
   // Prefer the configured public URL so a proxy's Host header cannot change the advertised endpoint
-  const publicBase = (process.env.API_BASE_URL || `${scheme}://${host}`).replace(/\/+$/, '');
+  const publicBase = (readEnv('API_BASE_URL') || `${scheme}://${host}`).replace(/\/+$/, '');
   const webAuthEndpoint = `${publicBase}/auth`;
   // SEP-7 callback endpoint: wallets POST the signed transaction here after the
   // donor approves a payment request URI.
@@ -149,12 +150,12 @@ function getSep10SigningPublicKey() {
  * The body is rebuilt only when its inputs change (issue #1888).
  */
 router.get('/.well-known/stellar.toml', (req, res) => {
-  const domain = process.env.FEDERATION_DOMAIN || req.hostname || 'localhost';
+  const domain = readEnv('FEDERATION_DOMAIN') || req.hostname || 'localhost';
   const scheme = process.env.NODE_ENV === 'production' ? 'https' : req.protocol;
   const host = req.get('host') || 'localhost';
   const signingPublicKey = getSep10SigningPublicKey();
 
-  const cacheKey = [domain, scheme, host, process.env.API_BASE_URL || '', signingPublicKey || ''].join('|');
+  const cacheKey = [domain, scheme, host, readEnv('API_BASE_URL') || '', signingPublicKey || ''].join('|');
   if (!cachedToml || cachedToml.key !== cacheKey) {
     cachedToml = { key: cacheKey, body: renderStellarToml({ domain, scheme, host, signingPublicKey }) };
   }
@@ -288,7 +289,7 @@ async function handleReverseLookup(req, res, accountId) {
     return res.status(404).json({ detail: `No federation address for account: ${accountId}` });
   }
 
-  const domain = process.env.FEDERATION_DOMAIN || req.hostname || 'localhost';
+  const domain = readEnv('FEDERATION_DOMAIN') || req.hostname || 'localhost';
   const response = {
     stellar_address: `${entry.name}*${domain}`,
     account_id: entry.account_id,

@@ -36,7 +36,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const log = require('../utils/log');
 const requestCounter = require('../utils/requestCounter');
 const state = require('./state');
-const { env } = require('../config/env');
+const { env, readEnv } = require('../config/env');
 
 const STREAMING_PATH_RE = /\/(stream|sse|events|ws|websocket|subscribe)(\/|$)/i;
 
@@ -253,7 +253,7 @@ function applyMiddleware(app) {
   // (REQUEST_TIMEOUT_MS, default TIMEOUTS.default = 15 s) so that slow reads
   // cannot hold a connection and DB slot for the full submission budget (#1948).
   // Routes may still set a tighter explicit requestTimeout() of their own.
-  const GENERAL_TIMEOUT_MS = parseInt(process.env.REQUEST_TIMEOUT_MS, 10) || TIMEOUTS.default;
+  const GENERAL_TIMEOUT_MS = parseInt(readEnv('REQUEST_TIMEOUT_MS'), 10) || TIMEOUTS.default;
   app.use((req, res, next) => {
     if (STREAMING_PATH_RE.test(req.path)) return next();
     if (req.path.startsWith('/health') || req.path.startsWith('/api/v1/health')) {

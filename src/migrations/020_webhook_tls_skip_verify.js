@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 exports.name = '020_webhook_tls_skip_verify';
 
 exports.up = async (db) => {
@@ -10,5 +12,5 @@ exports.up = async (db) => {
 
 exports.down = async (db) => {
   // SQLite: recreate table without the column is complex; log and skip
-  console.log('ℹ Rollback of tls_skip_verify column not supported (SQLite limitation)');
+  log.warn('MIGRATION', 'Rollback of tls_skip_verify column not supported (SQLite limitation)');
 };

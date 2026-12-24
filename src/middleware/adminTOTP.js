@@ -13,6 +13,7 @@
  */
 
 const TOTPService = require('../services/TOTPService');
+const { readEnv } = require('../config/env');
 
 const TOTP_STEP_MS = 30_000;
 const DRIFT_STEPS = 1; // accept codes from one step before/after the current step
@@ -46,7 +47,7 @@ async function getDb() {
 function requireAdminTOTP() {
   return async function adminTotpMiddleware(req, res, next) {
     const keyId = req.apiKey && !req.apiKey.isLegacy ? req.apiKey.id : null;
-    const require2FA = process.env.REQUIRE_ADMIN_2FA === 'true';
+    const require2FA = readEnv('REQUIRE_ADMIN_2FA') === true;
 
     // If key has TOTP enabled or global 2FA is required
     let isEnrolled = false;

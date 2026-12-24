@@ -354,7 +354,11 @@ const buildConfig = (env, isProduction, isTest, sourceEnv = process.env) => {
 
   // Stellar configuration
   if (!process.env.STELLAR_ENVIRONMENT && process.env.STELLAR_NETWORK) {
-    console.warn('\x1b[33m[DEPRECATION WARNING] ... Please update your .env file to use STELLAR_ENVIRONMENT instead.\x1b[0m');
+    // process.emitWarning rather than the logger: the logger depends on config (cycle).
+    process.emitWarning(
+      'STELLAR_NETWORK is deprecated. Please update your .env file to use STELLAR_ENVIRONMENT instead.',
+      { type: 'DeprecationWarning', code: 'DEPRECATED_STELLAR_NETWORK' }
+    );
   }
   
   const environmentConfig = getActiveEnvironment();
@@ -616,7 +620,8 @@ const getConfig = () => {
     cachedConfig = loadConfig();
   } catch (error) {
     if (error instanceof ConfigurationError) {
-      console.error('\n' + error.message + '\n');
+      // Written to stderr directly: the logger depends on config (cycle).
+      process.stderr.write('\n' + error.message + '\n\n');
       process.exit(1);
     }
     throw error;

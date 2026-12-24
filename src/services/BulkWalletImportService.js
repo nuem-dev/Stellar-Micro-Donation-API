@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const Wallet = require('../models/wallet');
 const Database = require('../utils/database');
 const log = require('../utils/log');
+const { readEnv } = require('../config/env');
 
 const DEFAULT_MAX_ROWS = 1000;
 const DEFAULT_BATCH_SIZE = 50;
@@ -168,7 +169,7 @@ class BulkWalletImportService {
    * @returns {Object} Initial job metadata { jobId, status, total, createdAt }
    */
   createJob({ rows = [], batchSize = DEFAULT_BATCH_SIZE, apiKeyId = null } = {}) {
-    const maxRows = parseInt(process.env.BULK_IMPORT_MAX_ROWS || DEFAULT_MAX_ROWS, 10);
+    const maxRows = parseInt(readEnv('BULK_IMPORT_MAX_ROWS') || DEFAULT_MAX_ROWS, 10);
     if (rows.length > maxRows) {
       const err = new Error(`File exceeds maximum row limit of ${maxRows}`);
       err.code = 'ROW_LIMIT_EXCEEDED';
@@ -335,7 +336,7 @@ class BulkWalletImportService {
    * @returns {{ totalSubmitted: number, totalCreated: number, details: Array<{ row: number, public_key: string, status: string, reason?: string }> }}
    */
   importRows(rows) {
-    const maxRows = parseInt(process.env.BULK_IMPORT_MAX_ROWS || DEFAULT_MAX_ROWS, 10);
+    const maxRows = parseInt(readEnv('BULK_IMPORT_MAX_ROWS') || DEFAULT_MAX_ROWS, 10);
 
     if (rows.length > maxRows) {
       const err = new Error(`File exceeds maximum row limit of ${maxRows}`);

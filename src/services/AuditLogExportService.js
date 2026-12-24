@@ -16,6 +16,8 @@ const Database = require('../utils/database');
 const log = require('../utils/log');
 const { ValidationError, NotFoundError, ERROR_CODES } = require('../utils/errors');
 const ExportService = require('./ExportService');
+const SignedUrlService = require('./SignedUrlService');
+const { readEnv } = require('../config/env');
 
 /**
  * Export status constants
@@ -786,13 +788,12 @@ class AuditLogExportService {
    * @returns {{ url: string, expiresAt: string }}
    */
   static buildSignedDownloadUrl(jobId, principalId, format) {
-    return ExportService.buildSignedDownloadUrl({
-      resource: 'audit-export',
-      resourceId: jobId,
-      principalId,
-      format,
-      basePath: `/admin/audit-logs/export/${jobId}/download`,
-    });
+    const ttlMs = parseInt(readEnv('SIGNED_URL_EXPIRY_MS') || String(SignedUrlService.DEFAULT_TTL_MS), 10);
+    const signed = SignedUrlService.sign({ resource: 'audit-export', resourceId: jobId, principalId, ttlMs });
+    return {
+      url: `/admin/audit-logs/export/${jobId}/download?${SignedUrlService.toQueryString(signed)}&format=${format}`,
+      expiresAt: signed.expiresAt,
+    };
   }
 
   /**

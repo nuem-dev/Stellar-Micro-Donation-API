@@ -19,6 +19,7 @@
 
 const log = require('./log');
 const cryptoCore = require('./crypto');
+const { readEnv } = require('../config/env');
 
 function requireAwsKms() {
   try {
@@ -37,18 +38,18 @@ function resolveEncryptionKeyFromEnv() {
 }
 
 async function unwrapEncryptionKey() {
-  const keyId = process.env.KMS_KEY_ID;
+  const keyId = readEnv('KMS_KEY_ID');
   if (!keyId) {
     return resolveEncryptionKeyFromEnv();
   }
 
-  const encrypted = process.env.ENCRYPTED_ENCRYPTION_KEY;
+  const encrypted = readEnv('ENCRYPTED_ENCRYPTION_KEY');
   if (!encrypted || !encrypted.trim()) {
     throw new Error('KMS_KEY_ID is set but ENCRYPTED_ENCRYPTION_KEY is missing');
   }
 
   const { KMSClient, DecryptCommand } = requireAwsKms();
-  const client = new KMSClient({ region: process.env.AWS_REGION || 'us-east-1' });
+  const client = new KMSClient({ region: readEnv('AWS_REGION') || 'us-east-1' });
   const { Plaintext } = await client.send(new DecryptCommand({
     CiphertextBlob: Buffer.from(encrypted, 'base64'),
     KeyId: keyId,
@@ -92,10 +93,10 @@ function _localDecryptDEK(encryptedDEK) {
  */
 async function _awsEncryptDEK(dek) {
   const { KMSClient, EncryptCommand } = requireAwsKms();
-  const keyId = process.env.KMS_KEY_ID;
+  const keyId = readEnv('KMS_KEY_ID');
   if (!keyId) throw new Error('KMS_KEY_ID env var is required for aws KMS provider');
 
-  const client = new KMSClient({ region: process.env.AWS_REGION || 'us-east-1' });
+  const client = new KMSClient({ region: readEnv('AWS_REGION') || 'us-east-1' });
   const { CiphertextBlob } = await client.send(
     new EncryptCommand({ KeyId: keyId, Plaintext: dek })
   );
@@ -109,7 +110,7 @@ async function _awsEncryptDEK(dek) {
  */
 async function _awsDecryptDEK(encryptedDEK) {
   const { KMSClient, DecryptCommand } = requireAwsKms();
-  const client = new KMSClient({ region: process.env.AWS_REGION || 'us-east-1' });
+  const client = new KMSClient({ region: readEnv('AWS_REGION') || 'us-east-1' });
   const { Plaintext } = await client.send(
     new DecryptCommand({ CiphertextBlob: Buffer.from(encryptedDEK, 'base64') })
   );
@@ -124,7 +125,7 @@ async function _awsDecryptDEK(encryptedDEK) {
  * @returns {'local'|'aws'}
  */
 function getProvider() {
-  const p = (process.env.KMS_PROVIDER || 'local').toLowerCase();
+  const p = (readEnv('KMS_PROVIDER') || 'local').toLowerCase();
   if (!['local', 'aws'].includes(p)) {
     log.warn('KMS', 'Unknown KMS_PROVIDER value, falling back to local');
     return 'local';

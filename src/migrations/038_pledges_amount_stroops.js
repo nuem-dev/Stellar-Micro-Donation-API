@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 /**
  * Migration: Store pledge amounts as INTEGER stroops instead of REAL XLM.
  *
@@ -60,7 +62,7 @@ exports.up = async (db) => {
     CREATE INDEX IF NOT EXISTS idx_pledges_expires ON pledges(expires_at)
   `);
 
-  console.log('✓ Migrated pledges.amount from REAL (XLM) to INTEGER (stroops)');
+  log.info('MIGRATION', 'Migrated pledges.amount from REAL (XLM) to INTEGER (stroops)');
 };
 
 exports.down = async (db) => {
@@ -105,5 +107,5 @@ exports.down = async (db) => {
     CREATE INDEX IF NOT EXISTS idx_pledges_expires ON pledges(expires_at)
   `);
 
-  console.log('✓ Rolled back pledges.amount from INTEGER (stroops) to REAL (XLM)');
+  log.info('MIGRATION', 'Rolled back pledges.amount from INTEGER (stroops) to REAL (XLM)');
 };

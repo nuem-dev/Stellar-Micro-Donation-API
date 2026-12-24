@@ -32,6 +32,7 @@ const Database = require('../utils/database');
 const { AppError, NotFoundError, ERROR_CODES } = require('../utils/errors');
 const { DONATION_FREQUENCIES, MS_PER_DAY, MS_PER_WEEK, MONTHLY_WINDOW_DAY } = require('../constants');
 const { toStroops, fromStroops } = require('../utils/money');
+const { readEnv } = require('../config/env');
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -44,14 +45,14 @@ const WINDOW_TYPES = Object.freeze({
 
 /** Sliding-window duration in seconds. Configurable via env. */
 function getWindowSeconds() {
-  return parseInt(process.env.VELOCITY_WINDOW_SECONDS, 10) || 3600;
+  return parseInt(readEnv('VELOCITY_WINDOW_SECONDS'), 10) || 3600;
 }
 
 /** Per-tier hourly donation limits. Configurable via env. */
 const TIER_LIMITS = Object.freeze({
-  free: () => parseInt(process.env.VELOCITY_LIMIT_FREE, 10) || 5,
-  standard: () => parseInt(process.env.VELOCITY_LIMIT_STANDARD, 10) || 20,
-  premium: () => parseInt(process.env.VELOCITY_LIMIT_PREMIUM, 10) || 100,
+  free: () => parseInt(readEnv('VELOCITY_LIMIT_FREE'), 10) || 5,
+  standard: () => parseInt(readEnv('VELOCITY_LIMIT_STANDARD'), 10) || 20,
+  premium: () => parseInt(readEnv('VELOCITY_LIMIT_PREMIUM'), 10) || 100,
 });
 
 // ── Custom error ──────────────────────────────────────────────────────────────

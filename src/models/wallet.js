@@ -5,6 +5,7 @@
 
 const { randomUUID: uuidv4 } = require('crypto');
 const Database = require('../utils/database');
+const { readEnv } = require('../config/env');
 
 /** Encrypted field names on wallet records */
 const ENCRYPTED_FIELDS = ['label', 'notes'];
@@ -36,7 +37,7 @@ function getEncryptionService() {
 }
 
 function isEncryptionEnabled() {
-  return Boolean(process.env.ENCRYPTION_KEY || process.env.ENCRYPTION_KEY_1);
+  return Boolean(readEnv('ENCRYPTION_KEY') || readEnv('ENCRYPTION_KEY_1'));
 }
 
 function isEncryptionFlagSet(wallet, field) {

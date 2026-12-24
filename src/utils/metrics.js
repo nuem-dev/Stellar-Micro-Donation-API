@@ -578,6 +578,30 @@ function recordBestEffortFailure(site) {
 }
 
 /**
+ * Counter: optional routers (GraphQL, Swagger) that failed to mount at
+ * startup (#2213). Label `name` is the router's display name.
+ * @type {client.Counter}
+ */
+const routeMountFailuresTotal = new client.Counter({
+  name: 'route_mount_failures_total',
+  help: 'Optional routers that could not be mounted at startup',
+  labelNames: ['name'],
+  registers: [registry],
+});
+
+/**
+ * Records an optional router that failed to mount.
+ * @param {string} name Router display name
+ */
+function recordRouteMountFailure(name) {
+  try {
+    routeMountFailuresTotal.inc({ name: String(name || 'unknown') });
+  } catch (_) {
+    // Metrics must never break startup; the failure is already logged.
+  }
+}
+
+/**
  * Counter: requests aborted by the request timeout middleware (#1948).
  * Labels: route (normalised path), timeout_ms (budget that was exceeded).
  * @type {client.Counter}
@@ -887,6 +911,9 @@ module.exports = {
   // Best-effort failure metrics (#1946)
   bestEffortFailuresTotal,
   recordBestEffortFailure,
+  // Optional route mount failures (#2213)
+  routeMountFailuresTotal,
+  recordRouteMountFailure,
   // Request timeout metrics (#1948)
   requestTimeoutsTotal,
   recordRequestTimeout,

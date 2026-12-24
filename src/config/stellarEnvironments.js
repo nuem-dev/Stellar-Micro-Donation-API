@@ -66,10 +66,12 @@ function getActiveEnvironment() {
 
   // Warn if an explicit HORIZON_URL override doesn't match the expected URL for the network
   if (process.env.HORIZON_URL && process.env.HORIZON_URL !== expectedHorizonUrl) {
-    console.warn(
-      `[STELLAR_CONFIG] WARNING: HORIZON_URL "${process.env.HORIZON_URL}" does not match ` +
+    // process.emitWarning rather than the logger: the logger depends on config (cycle).
+    process.emitWarning(
+      `HORIZON_URL "${process.env.HORIZON_URL}" does not match ` +
       `the expected URL for network "${resolvedNetwork}" ("${expectedHorizonUrl}"). ` +
-      `Ensure this is intentional.`
+      `Ensure this is intentional.`,
+      { type: 'ConfigWarning', code: 'HORIZON_URL_NETWORK_MISMATCH' }
     );
   }
 

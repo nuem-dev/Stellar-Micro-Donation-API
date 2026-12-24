@@ -359,7 +359,7 @@ function createRateLimiter(options = {}) {
 const authTokenRateLimiter = rateLimit({
   storePrefix: 'authToken',
   windowMs: 60 * 1000,
-  max: parseInt(process.env.AUTH_TOKEN_RATE_LIMIT || '10'),
+  max: parseInt(readEnv('AUTH_TOKEN_RATE_LIMIT') || '10'),
   keyGenerator: (req) => req.ip,
   standardHeaders: true,
   legacyHeaders: true,
@@ -379,7 +379,7 @@ const authTokenRateLimiter = rateLimit({
       resource: req.path,
       reason: 'Auth token rate limit exceeded',
       details: {
-        limit: parseInt(process.env.AUTH_TOKEN_RATE_LIMIT || '10'),
+        limit: parseInt(readEnv('AUTH_TOKEN_RATE_LIMIT') || '10'),
         window: '60s',
         resetTime: req.rateLimit.resetTime
       }
@@ -411,7 +411,7 @@ const authTokenRateLimiter = rateLimit({
 const authRefreshRateLimiter = rateLimit({
   storePrefix: 'authRefresh',
   windowMs: 60 * 1000,
-  max: parseInt(process.env.AUTH_REFRESH_RATE_LIMIT || '20'),
+  max: parseInt(readEnv('AUTH_REFRESH_RATE_LIMIT') || '20'),
   keyGenerator: (req) => req.ip,
   standardHeaders: true,
   legacyHeaders: true,
@@ -431,7 +431,7 @@ const authRefreshRateLimiter = rateLimit({
       resource: req.path,
       reason: 'Auth refresh rate limit exceeded',
       details: {
-        limit: parseInt(process.env.AUTH_REFRESH_RATE_LIMIT || '20'),
+        limit: parseInt(readEnv('AUTH_REFRESH_RATE_LIMIT') || '20'),
         window: '60s',
         resetTime: req.rateLimit.resetTime
       }

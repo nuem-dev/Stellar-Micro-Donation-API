@@ -27,6 +27,7 @@ const timerRegistry = require('../utils/timerRegistry');
 const config = require('../config');
 const { MS_PER_DAY, DB_ESTIMATED_ROW_BYTES } = require('../constants');
 const anonymization = require('../utils/anonymization');
+const { readEnv } = require('../config/env');
 
 /**
  * Reads the configured retention period (days) for a given category.
@@ -93,14 +94,14 @@ class RetentionService {
   }
 
   get dryRun() {
-    return process.env.RETENTION_DRY_RUN === 'true';
+    return readEnv('RETENTION_DRY_RUN') === true;
   }
 
   getStatus() {
     return {
       running: Boolean(this._timer),
       dryRun: this.dryRun,
-      schedule: process.env.RETENTION_SCHEDULE_CRON || '02:00',
+      schedule: readEnv('RETENTION_SCHEDULE_CRON') || '02:00',
     };
   }
 

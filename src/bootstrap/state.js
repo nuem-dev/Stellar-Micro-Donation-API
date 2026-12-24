@@ -8,4 +8,8 @@ module.exports = {
   inFlightRequests: 0,
   isInitialized: false,
   initializationError: null,
+  // Optional routers that failed to mount (#2213): [{ name, error, at }]
+  routeMountFailures: [],
+  // true when a failed mount should report /health as "degraded"
+  routeMountDegraded: false,
 };

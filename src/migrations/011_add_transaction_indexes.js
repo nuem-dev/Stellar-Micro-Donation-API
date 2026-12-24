@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 /**
  * Migration: Add indexes on transactions table for performance
  * Issue: #737
@@ -16,19 +18,19 @@ exports.up = async (db) => {
     CREATE INDEX IF NOT EXISTS idx_transactions_senderId
     ON transactions(senderId)
   `);
-  console.log('✓ Created index idx_transactions_senderId');
+  log.info('MIGRATION', 'Created index idx_transactions_senderId');
 
   await db.run(`
     CREATE INDEX IF NOT EXISTS idx_transactions_receiverId
     ON transactions(receiverId)
   `);
-  console.log('✓ Created index idx_transactions_receiverId');
+  log.info('MIGRATION', 'Created index idx_transactions_receiverId');
 
   await db.run(`
     CREATE INDEX IF NOT EXISTS idx_transactions_senderId_timestamp
     ON transactions(senderId, timestamp)
   `);
-  console.log('✓ Created composite index idx_transactions_senderId_timestamp');
+  log.info('MIGRATION', 'Created composite index idx_transactions_senderId_timestamp');
 };
 
 exports.down = async (db) => {

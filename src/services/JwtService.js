@@ -17,6 +17,7 @@ const db = require('../utils/database');
 const { securityConfig } = require('../config/securityConfig');
 const log = require('../utils/log');
 const { getSigningSecret } = require('../utils/signingSecrets');
+const { readEnv } = require('../config/env');
 
 const ACCESS_TOKEN_TTL_MS = 15 * 60 * 1000;       // 15 minutes
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -25,8 +26,8 @@ const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 // each time, so without this bound an active session could be extended forever.
 // Anchored on family creation, never on the latest rotation.
 const REFRESH_TOKEN_ABSOLUTE_TTL_DAYS =
-  Number(process.env.REFRESH_TOKEN_ABSOLUTE_TTL_DAYS) > 0
-    ? Number(process.env.REFRESH_TOKEN_ABSOLUTE_TTL_DAYS)
+  Number(readEnv('REFRESH_TOKEN_ABSOLUTE_TTL_DAYS')) > 0
+    ? Number(readEnv('REFRESH_TOKEN_ABSOLUTE_TTL_DAYS'))
     : 30;
 const REFRESH_TOKEN_ABSOLUTE_TTL_MS =
   REFRESH_TOKEN_ABSOLUTE_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -116,7 +117,7 @@ function getVerificationKeys() {
   const keys = [];
   const current = getSigningSecret('JWT_SIGNING_SECRET', ['JWT_SIGNING_SECRET']);
   keys.push({ kid: keyIdFor(assertStrongJwtSecret(current)), secret: current });
-  const previous = (process.env.JWT_SIGNING_SECRET_PREVIOUS || '').trim();
+  const previous = (readEnv('JWT_SIGNING_SECRET_PREVIOUS') || '').trim();
   if (previous) {
     keys.push({ kid: keyIdFor(assertStrongJwtSecret(previous)), secret: previous });
   }

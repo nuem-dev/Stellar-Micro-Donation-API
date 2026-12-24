@@ -23,6 +23,7 @@ const crypto = require('crypto');
 const qrcode = require('qrcode');
 const db = require('../utils/database');
 const log = require('../utils/log');
+const { readEnv } = require('../config/env');
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -30,7 +31,7 @@ const TOTP_STEP = 30;          // seconds per window
 const TOTP_DIGITS = 6;
 const BACKUP_CODE_COUNT = 10;
 const BACKUP_CODE_BYTES = 5;   // 10 hex chars per code
-const ISSUER = process.env.TOTP_ISSUER || 'StellarDonationAPI';
+const ISSUER = readEnv('TOTP_ISSUER') || 'StellarDonationAPI';
 const DEFAULT_WINDOW = 1;      // ±1 window tolerance
 
 // ─── Encryption helper for secret at rest ─────────────────────────────────────
@@ -247,7 +248,7 @@ async function verify(keyId, code, timestampMs = Date.now()) {
   );
   if (!row || !row.totp_secret) return false;
 
-  const window = parseInt(process.env.TOTP_WINDOW || String(DEFAULT_WINDOW), 10);
+  const window = parseInt(readEnv('TOTP_WINDOW') || String(DEFAULT_WINDOW), 10);
   const counter = Math.floor(timestampMs / 1000 / TOTP_STEP);
   const keyBuf = base32Decode(decryptSecret(row.totp_secret));
 

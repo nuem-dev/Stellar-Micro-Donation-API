@@ -1,4 +1,5 @@
 const { bestEffort } = require('../utils/bestEffort');
+const { readEnv } = require('../config/env');
 /**
  * Leaderboard Routes - API Endpoint Layer
  * 
@@ -237,7 +238,7 @@ router.get('/stream', checkPermission(PERMISSIONS.STATS_READ), (req, res, next) 
     res.flushHeaders();
 
     // Keepalive pings
-    const keepaliveMs = parseInt(process.env.LEADERBOARD_KEEPALIVE_MS || '15000', 10);
+    const keepaliveMs = parseInt(readEnv('LEADERBOARD_KEEPALIVE_MS') || '15000', 10);
     const pingInterval = timerRegistry.createInterval(() => {
       res.write(': ping\n\n');
     }, keepaliveMs);

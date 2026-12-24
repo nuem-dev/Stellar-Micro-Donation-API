@@ -7,6 +7,7 @@
  */
 
 const express = require('express');
+const { readEnv } = require('../../config/env');
 const router = express.Router();
 const { requireAdmin, checkPermission } = require('../../middleware/rbac');
 const { PERMISSIONS } = require('../../utils/permissions');
@@ -25,7 +26,7 @@ const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../../middleware/payloa
 router.post('/rotate', requireAdmin(), payloadSizeLimiter(ENDPOINT_LIMITS.admin), asyncHandler(async (req, res, next) => {
   try {
     const svc = require('../../services/EncryptionService');
-    const targetVersion = parseInt(process.env.ENCRYPTION_KEY_VERSION || '1', 10);
+    const targetVersion = parseInt(readEnv('ENCRYPTION_KEY_VERSION') || '1', 10);
 
     const wallets = Wallet.loadWallets();
     let rotated = 0;

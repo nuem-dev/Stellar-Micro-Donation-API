@@ -6,6 +6,8 @@
 
 'use strict';
 
+const log = require('../utils/log');
+
 const Database = require('../utils/database');
 
 exports.name = '005_donation_exports';
@@ -34,10 +36,10 @@ exports.up = async () => {
     )
   `);
 
-  console.log('✓ Migration 004: donation_exports table created');
+  log.info('MIGRATION', 'Migration 004: donation_exports table created');
 };
 
 exports.down = async () => {
   await Database.run('DROP TABLE IF EXISTS donation_exports');
-  console.log('✓ Migration 004: donation_exports table dropped');
+  log.info('MIGRATION', 'Migration 004: donation_exports table dropped');
 };

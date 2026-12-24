@@ -23,6 +23,7 @@ const RateLimitStore = require('./RateLimitStore');
 const MemoryRateLimitStore = require('./MemoryRateLimitStore');
 const RedisRateLimitStore = require('./RedisRateLimitStore');
 const ExpressRateLimitStore = require('./ExpressRateLimitStore');
+const { readEnv } = require('../../config/env');
 
 let storeInstance = null;
 
@@ -64,9 +65,9 @@ function createRedisClient(url) {
  * @returns {{ ok: boolean, error?: string }}
  */
 function checkRedisClientAvailable() {
-  const storeType = (process.env.RATE_LIMIT_STORE || 'memory').toLowerCase();
-  const sharedState = (process.env.SHARED_STATE_BACKEND || 'memory').toLowerCase();
-  const pubsub = (process.env.PUBSUB_ADAPTER || 'memory').toLowerCase();
+  const storeType = (readEnv('RATE_LIMIT_STORE') || 'memory').toLowerCase();
+  const sharedState = (readEnv('SHARED_STATE_BACKEND') || 'memory').toLowerCase();
+  const pubsub = (readEnv('PUBSUB_ADAPTER') || 'memory').toLowerCase();
   const requested = storeType === 'redis' || sharedState === 'redis' || pubsub === 'redis';
   if (!requested) return { ok: true };
 
@@ -100,10 +101,10 @@ function memoryFallback(reason) {
 
 function createStore() {
   const storeType = process.env.NODE_ENV === 'production'
-    ? 'redis' : (process.env.RATE_LIMIT_STORE || 'memory').toLowerCase();
+    ? 'redis' : (readEnv('RATE_LIMIT_STORE') || 'memory').toLowerCase();
 
   if (storeType === 'redis') {
-    const redisUrl = process.env.REDIS_URL;
+    const redisUrl = readEnv('REDIS_URL');
     if (!redisUrl) {
       return memoryFallback('missing_redis_url');
     }

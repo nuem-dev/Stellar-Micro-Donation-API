@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 /**
  * Migration: Store transaction amounts as INTEGER stroops instead of REAL XLM
  *
@@ -79,7 +81,7 @@ exports.up = async (db) => {
     ON transactions(idempotencyKey)
   `);
 
-  console.log('✓ Migrated transactions.amount from REAL (XLM) to INTEGER (stroops)');
+  log.info('MIGRATION', 'Migrated transactions.amount from REAL (XLM) to INTEGER (stroops)');
 };
 
 exports.down = async (db) => {
@@ -126,5 +128,5 @@ exports.down = async (db) => {
     ON transactions(idempotencyKey)
   `);
 
-  console.log('✓ Rolled back transactions.amount from INTEGER (stroops) to REAL (XLM)');
+  log.info('MIGRATION', 'Rolled back transactions.amount from INTEGER (stroops) to REAL (XLM)');
 };

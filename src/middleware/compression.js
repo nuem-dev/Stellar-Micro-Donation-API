@@ -33,6 +33,7 @@
  */
 
 const zlib = require('zlib');
+const { readEnv } = require('../config/env');
 
 /** Content types that are already compressed — skip re-compression */
 const SKIP_CONTENT_TYPES = [
@@ -99,10 +100,10 @@ function compress(buffer, encoding, level) {
 function createCompressionMiddleware(options = {}) {
   // Default threshold: 1024 bytes — below this the compression header overhead and CPU cost
   // outweigh bandwidth savings for typical JSON payloads (crossover ~860–1000 bytes).
-  const threshold = options.threshold ?? (parseInt(process.env.COMPRESSION_THRESHOLD_BYTES, 10) || 1024);
+  const threshold = options.threshold ?? (parseInt(readEnv('COMPRESSION_THRESHOLD_BYTES'), 10) || 1024);
   // Default level 4: ~2× faster than level 6 with only 3–5% worse ratio on JSON.
   // Valid for gzip (1–9) and brotli (0–11); values outside gzip range are accepted for brotli.
-  const level = options.level ?? (parseInt(process.env.COMPRESSION_LEVEL, 10) || 4);
+  const level = options.level ?? (parseInt(readEnv('COMPRESSION_LEVEL'), 10) || 4);
 
   // Validate compression level against the widest supported range (brotli 0–11)
   if (level < 0 || level > 11) {

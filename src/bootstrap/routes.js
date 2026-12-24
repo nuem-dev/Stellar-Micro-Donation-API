@@ -16,6 +16,8 @@ const express = require('express');
 const { clientErrorMessage } = require('../utils/clientErrorMessage');
 const asyncHandler = require('../utils/asyncHandler');
 const log = require('../utils/log');
+const state = require('./state');
+const { recordRouteMountFailure } = require('../utils/metrics');
 const requireApiKey = require('../middleware/apiKey');
 const rbac = require('../middleware/rbac');
 const { payloadSizeLimiter, ENDPOINT_LIMITS } = require('../middleware/payloadSizeLimiter');
@@ -255,8 +257,29 @@ function populateRegistry(prefix, router) {
 }
 
 /**
- * Mount a router whose failure to load should not abort startup.
- * Failures are logged at error level with the stack so they are visible.
+ * Resolve the effective policy for optional route mounts (#2213).
+ *
+ * OPTIONAL_ROUTE_MOUNT_POLICY:
+ *   auto      strict in production, warn elsewhere (default)
+ *   warn      log the failure and continue; reported in /health and metrics
+ *   degraded  as warn, and /health reports status "degraded"
+ *   strict    abort startup
+ *
+ * @returns {'warn'|'degraded'|'strict'}
+ */
+function optionalMountPolicy() {
+  const policy = env.readEnv('OPTIONAL_ROUTE_MOUNT_POLICY');
+  if (policy === 'warn' || policy === 'degraded' || policy === 'strict') return policy;
+  return env.readEnv('NODE_ENV') === 'production' ? 'strict' : 'warn';
+}
+
+/**
+ * Mount a router that is not core to the API (GraphQL, Swagger).
+ *
+ * A failure is always logged, recorded in `state.routeMountFailures` (exposed
+ * by /health) and counted in `route_mount_failures_total{name}`. Under the
+ * strict policy (the production default) the error is rethrown so startup
+ * aborts instead of serving traffic with the surface missing (#2213).
  *
  * @param {string} name
  * @param {Function} mount
@@ -266,7 +289,21 @@ function mountOptional(name, mount) {
     mount();
     log.info('ROUTES', `${name} mounted`);
   } catch (err) {
-    log.error('ROUTES', `${name} could not be mounted`, { error: err.message, stack: err.stack });
+    const policy = optionalMountPolicy();
+    log.error('ROUTES', `${name} could not be mounted`, { error: err.message, stack: err.stack, policy });
+    recordRouteMountFailure(name);
+    state.routeMountFailures.push({ name, error: err.message, at: new Date().toISOString() });
+    if (policy === 'degraded') state.routeMountDegraded = true;
+    if (policy === 'strict') {
+      const fatal = new Error(
+        `Optional route "${name}" could not be mounted: ${err.message}. ` +
+        'Startup aborted because OPTIONAL_ROUTE_MOUNT_POLICY resolves to "strict"; ' +
+        'fix the error or set OPTIONAL_ROUTE_MOUNT_POLICY=degraded to start without it.'
+      );
+      fatal.code = 'ROUTE_MOUNT_FAILED';
+      fatal.cause = err;
+      throw fatal;
+    }
   }
 }
 
@@ -352,6 +389,10 @@ function mountEndpoints(app, endpoints) {
 function mountRoutes(app, services = {}) {
   const { networkStatusService, feeBumpService } = services;
   app.locals.routeServices = services;
+
+  // Mount failures describe this app instance only (#2213).
+  state.routeMountFailures = [];
+  state.routeMountDegraded = false;
 
   // Every replica registers the same inbound webhook sources from config (#1786).
   registerWebhookSourcesFromConfig();
@@ -526,4 +567,6 @@ module.exports = {
   AUTH_POLICIES,
   CONTRACTS_FEATURE_FLAG,
   contractsRoutesEnabled,
+  mountOptional,
+  optionalMountPolicy,
 };

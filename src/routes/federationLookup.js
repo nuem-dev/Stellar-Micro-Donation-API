@@ -14,6 +14,7 @@
  */
 
 const express = require('express');
+const { readEnv } = require('../config/env');
 const router = express.Router();
 const log = require('../utils/log');
 const asyncHandler = require('../utils/asyncHandler');
@@ -22,14 +23,14 @@ const asyncHandler = require('../utils/asyncHandler');
 const FEDERATION_ADDRESS_RE = /^[^*\s]+\*[^*\s]+\.[^*\s]+$/;
 
 /** TTL in ms from env (default 300 s) */
-const CACHE_TTL_MS = (parseInt(process.env.FEDERATION_CACHE_TTL, 10) || 300) * 1000;
+const CACHE_TTL_MS = (parseInt(readEnv('FEDERATION_CACHE_TTL'), 10) || 300) * 1000;
 
 /** Forward cache: address → { result, expiresAt } */
 const _forwardCache = new Map();
 
 /** Reverse cache: publicKey → { result, expiresAt } */
 const _reverseCache = new Map();
-const MAX_CACHE_ENTRIES = Number.parseInt(process.env.FEDERATION_CACHE_MAX_ENTRIES, 10) || 1000;
+const MAX_CACHE_ENTRIES = Number.parseInt(readEnv('FEDERATION_CACHE_MAX_ENTRIES'), 10) || 1000;
 
 function cacheSet(cache, key, value) {
   const now = Date.now();

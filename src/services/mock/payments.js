@@ -3,6 +3,7 @@ const { ValidationError, NotFoundError, BusinessLogicError, ERROR_CODES } = requ
 const log = require('../../utils/log');
 const { isSameAsset, serializeAsset } = require('../../utils/stellarAsset');
 const { parseStellarAddress } = require('../../utils/validators');
+const { readEnv } = require('../../config/env');
 
 const NATIVE_ASSET = { type: 'native', code: 'XLM', issuer: null };
 
@@ -660,7 +661,7 @@ class MockPayments {
       );
     }
 
-    if (process.env.SIMULATION_ENABLED === 'false') {
+    if (readEnv('SIMULATION_ENABLED') === false) {
       throw Object.assign(
         new Error('Transaction simulation is currently disabled'),
         { code: 'SIMULATION_DISABLED' }

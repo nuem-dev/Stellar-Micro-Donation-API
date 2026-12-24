@@ -21,6 +21,24 @@ const APP_VERSION = process.env.APP_VERSION || pkg.version || 'unknown';
 const GIT_COMMIT = process.env.GIT_COMMIT || 'unknown';
 
 /**
+ * Add optional routers that failed to mount at startup to a health result
+ * (#2213). Under OPTIONAL_ROUTE_MOUNT_POLICY=degraded a healthy result is
+ * downgraded to "degraded".
+ *
+ * @param {object} result - HealthCheckService.getFullHealth() result (mutated)
+ * @returns {object} result
+ */
+function applyRouteMountFailures(result) {
+  const failures = state.routeMountFailures || [];
+  if (failures.length === 0) return result;
+  result.routeMountFailures = failures.map((f) => ({ ...f }));
+  if (state.routeMountDegraded && result.status === 'healthy') {
+    result.status = 'degraded';
+  }
+  return result;
+}
+
+/**
  * Build the health handlers for the given services.
  *
  * @param {object} services
@@ -43,12 +61,17 @@ function createHealthHandlers(services = {}) {
         services.recurringDonationScheduler,
         verbose
       );
+      applyRouteMountFailures(result);
 
       // #2118: anonymous callers only get status and per-dependency status.
+      // #2213: failed optional mounts are listed by name only.
       if (!isAdmin) {
         const publicHealth = HealthCheckService.toPublicHealth(result);
         publicHealth.version = APP_VERSION;
         publicHealth.commit = GIT_COMMIT;
+        if (result.routeMountFailures) {
+          publicHealth.routeMountFailures = result.routeMountFailures.map((f) => f.name);
+        }
         return res.status(result.status === 'healthy' ? 200 : 503).json(publicHealth);
       }
 
@@ -113,6 +136,11 @@ function createHealthHandlers(services = {}) {
           payload.degraded = true;
           payload.degradedDependencies = readiness.degradedDependencies || [];
         }
+        // #2213: still ready, but say which optional routers are missing.
+        if (state.routeMountFailures && state.routeMountFailures.length > 0) {
+          payload.degraded = true;
+          payload.routeMountFailures = state.routeMountFailures.map((f) => f.name);
+        }
         return res.status(200).json(payload);
       }
       const reason = readiness.reason
@@ -129,4 +157,4 @@ function createHealthHandlers(services = {}) {
   return { health, live, ready };
 }
 
-module.exports = { createHealthHandlers };
+module.exports = { createHealthHandlers, applyRouteMountFailures };

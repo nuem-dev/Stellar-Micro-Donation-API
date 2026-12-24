@@ -1,5 +1,7 @@
 'use strict';
 
+const log = require('../utils/log');
+
 exports.name = '019_circuit_breaker_state';
 
 exports.up = async (db) => {
@@ -12,7 +14,7 @@ exports.up = async (db) => {
       openedAt INTEGER
     )
   `);
-  console.log('✓ Created circuit_breaker_state table');
+  log.info('MIGRATION', 'Created circuit_breaker_state table');
 };
 
 exports.down = async (db) => {

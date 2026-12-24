@@ -183,7 +183,7 @@ class WebhookService {
     if (tlsSkipVerify) {
       const AuditLogService = require('./AuditLogService');
       const isProduction = process.env.NODE_ENV === 'production';
-      const breakGlass = process.env.WEBHOOK_ALLOW_TLS_SKIP_VERIFY === 'break-glass';
+      const breakGlass = readEnv('WEBHOOK_ALLOW_TLS_SKIP_VERIFY') === 'break-glass';
       const blocked = isProduction && !breakGlass;
 
       const audit = {
@@ -949,7 +949,7 @@ class WebhookService {
    */
   static _httpPost(url, body, signature, correlationHeaders = {}, tlsSkipVerify = false, webhookId = null, timestamp = null) {
     const isProduction = process.env.NODE_ENV === 'production';
-    const breakGlass = process.env.WEBHOOK_ALLOW_TLS_SKIP_VERIFY === 'break-glass';
+    const breakGlass = readEnv('WEBHOOK_ALLOW_TLS_SKIP_VERIFY') === 'break-glass';
 
     // Defense-in-depth: never skip TLS verification in production unless break-glass is set
     if (tlsSkipVerify && isProduction && !breakGlass) {

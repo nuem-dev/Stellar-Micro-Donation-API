@@ -19,6 +19,7 @@
 const { Federation } = require('../services/stellar/sdk.js');
 const log = require('./log');
 const { assertSafeOutboundUrl } = require('./ssrf');
+const { readEnv } = require('../config/env');
 
 /** Regex for a valid federation address */
 const FEDERATION_ADDRESS_RE = /^[^*\s]+\*[^*\s]+\.[^*\s]+$/;
@@ -30,10 +31,10 @@ const _cache = new Map();
 const CACHE_TTL_MS = 60 * 60 * 1000;
 
 /** Maximum number of entries in the federation cache before eviction starts */
-const MAX_CACHE_SIZE = parseInt(process.env.FEDERATION_CACHE_MAX_SIZE, 10) || 5000;
+const MAX_CACHE_SIZE = parseInt(readEnv('FEDERATION_CACHE_MAX_SIZE'), 10) || 5000;
 
 /** How often (ms) to sweep expired entries from the cache */
-const CLEANUP_INTERVAL_MS = parseInt(process.env.FEDERATION_CACHE_CLEANUP_INTERVAL_MS, 10) || 300000;
+const CLEANUP_INTERVAL_MS = parseInt(readEnv('FEDERATION_CACHE_CLEANUP_INTERVAL_MS'), 10) || 300000;
 
 /** Background cleanup timer handle */
 let _cleanupTimer = null;

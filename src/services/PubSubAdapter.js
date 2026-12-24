@@ -2,6 +2,7 @@
 
 const { EventEmitter } = require('events');
 const log = require('../utils/log');
+const { readEnv } = require('../config/env');
 
 /**
  * PubSubAdapter — pluggable pub/sub backend for SseManager.
@@ -78,11 +79,11 @@ let _instance = null;
 
 function getPubSubAdapter() {
   if (_instance) return _instance;
-  const type = (process.env.PUBSUB_ADAPTER || 'memory').toLowerCase();
+  const type = (readEnv('PUBSUB_ADAPTER') || 'memory').toLowerCase();
   if (type === 'redis') {
     try {
       const Redis = require('ioredis');
-      const url = process.env.REDIS_URL;
+      const url = readEnv('REDIS_URL');
       if (url) {
         const publisher = new Redis(url, { enableOfflineQueue: false, maxRetriesPerRequest: 1 });
         const subscriber = new Redis(url);
