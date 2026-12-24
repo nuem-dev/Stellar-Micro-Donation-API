@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The legacy abuse-detection blocklist path now resolves to `data/blockedIps.json` inside the repository instead of one directory above it (#2210)
 
 ### Changed
-- The abuse-detection IP blocklist is stored in the new `blocked_ips` table (migration `065_blocked_ips`) instead of a JSON file, read through a per-instance cache (`ABUSE_BLOCKLIST_CACHE_TTL_MS`, default 10s), so blocks and unblocks apply on every replica. An existing JSON blocklist is imported on first start and renamed to `*.migrated`; expired rows are pruned by the retention job (#2211)
+- The abuse-detection IP blocklist is stored in the new `blocked_ips` table (migration `066_blocked_ips`) instead of a JSON file, read through a per-instance cache (`ABUSE_BLOCKLIST_CACHE_TTL_MS`, default 10s), so blocks and unblocks apply on every replica. An existing JSON blocklist is imported on first start and renamed to `*.migrated`; expired rows are pruned by the retention job (#2211)
 
 ## [1.0.0] - 2025-01-01
 

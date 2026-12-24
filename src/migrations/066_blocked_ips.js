@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Migration 065: blocked_ips
+ * Migration 066: blocked_ips
  *
  * Moves the abuse-detection IP blocklist out of a per-instance JSON file and
  * into the shared database, so a block created on one replica applies to all

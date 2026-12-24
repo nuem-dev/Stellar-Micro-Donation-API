@@ -15,6 +15,7 @@ const { spawnSync } = require('child_process');
 
 /** Ordered list of npm scripts. Add a guard here and it is enforced everywhere. */
 const STEPS = [
+  'migrate:check',
   'check:no-float-money',
   'check:declared-deps',
   'check:test-naming',

@@ -17,6 +17,7 @@ const { execFileSync } = require('child_process');
 const MIGRATIONS_DIR = path.join(__dirname, '../../src/migrations');
 
 const RENAMED = {
+  '045_recurring_donations_pause_resume': '045_recurring_donations_pause_resume',
   '048_refund_transactions': '032_refund_transactions',
   '049_payment_streams': '034_payment_streams',
   '050_refresh_token_session_limits': '042_refresh_token_session_limits',
@@ -24,6 +25,8 @@ const RENAMED = {
   '052_corporate_matching_programs': '044_corporate_matching_programs',
   '053_velocity_log_and_donor_tier': '044_velocity_log_and_donor_tier',
   '054_recovery_guardian_notifications': '045_recovery_guardian_notifications',
+  '063_add_list_donations_indexes': '045_add_list_donations_indexes',
+  '066_blocked_ips': '065_blocked_ips',
 };
 
 describe('migrations renamed to resolve duplicate prefixes', () => {
