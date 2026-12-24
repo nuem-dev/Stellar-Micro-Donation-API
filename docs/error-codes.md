@@ -208,7 +208,6 @@ request path (e.g. `/v2/donations/123`).
 ## Error Response Body (v1 — legacy envelope)
 
 v1 error responses use this envelope:
-=======
 
 ```json
 {

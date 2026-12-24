@@ -70,7 +70,6 @@ const AUTH_POLICIES = {
 // Soroban scope decision). When enabled they require admin auth.
 const CONTRACTS_FEATURE_FLAG = 'ENABLE_CONTRACTS_ROUTES';
 const contractsRoutesEnabled = () => env.readEnv(CONTRACTS_FEATURE_FLAG) === true;
-=======
 
 // ── Versioned API v1 routes ────────────────────────────────────────────────────
 const V1_ROUTES = [

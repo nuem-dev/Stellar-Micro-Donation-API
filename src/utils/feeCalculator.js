@@ -307,7 +307,6 @@ function calculateStellarNetworkFee(opCount = 1, options = {}) {
     capped,
   };
 }
-=======
 
 /**
  * Calculate analytics fee for a donation.

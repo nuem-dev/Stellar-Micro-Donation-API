@@ -368,7 +368,6 @@ function maskError(error) {
       return line.replace(STELLAR_SECRET_PATTERN, STELLAR_SECRET_REDACTED);
     }).join('\n');
   }
-=======
   
   // Mask any additional properties
   const additionalProps = Object.keys(error).filter(

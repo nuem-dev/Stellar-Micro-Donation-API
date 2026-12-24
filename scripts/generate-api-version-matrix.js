@@ -30,7 +30,6 @@ const END = '<!-- API_VERSION_MATRIX:END -->';
 
 // Resources that must reach v2 parity before v1 can be deprecated (ADR-005).
 const CORE_RESOURCES = ['donations', 'wallets', 'transactions', 'campaigns'];
-=======
 
 // Test-only fallbacks so the app can be imported without a full environment.
 // Real values are never needed: no request is served and no listener is started.

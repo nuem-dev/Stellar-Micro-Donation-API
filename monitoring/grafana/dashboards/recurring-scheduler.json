@@ -253,7 +253,6 @@
     {
       "id": 9,
       "title": "Skipped Executions (rate/min)",
-=======
       "description": "Schedules skipped on each tick because they were already in-progress. A rising rate indicates the scheduler cannot keep up with demand.",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },

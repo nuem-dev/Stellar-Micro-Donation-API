@@ -207,7 +207,6 @@ const loadConfig = () => {
 
   // Resolve *_FILE secret variants before any validation or config building.
   const resolvedEnv = resolveSecretFiles(process.env);
-=======
 
   // Prevent mainnet operations in test environment
   const currentStellarEnv = (process.env.STELLAR_ENVIRONMENT || process.env.STELLAR_NETWORK || 'testnet').toLowerCase();

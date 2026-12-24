@@ -26,7 +26,6 @@ jest.mock('../../src/utils/log', () => ({ log: mockLog, info: mockLog.info, warn
 const { SECRET_FIELD_NAMES, rejectSecretBodies, assertNoSecretsInLogs } = require('../../src/middleware/secretBodyGuard');
 const realLog = require('../../src/utils/log');
 const { maskSensitiveData } = require('../../src/utils/dataMasker');
-=======
 
 describe('Secret key request bodies (#1884)', () => {
   const originalEnv = process.env.NODE_ENV;

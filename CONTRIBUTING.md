@@ -298,7 +298,6 @@ If a commit that closed an issue turns out to be wrong, reopen the issue and
 open a follow-up PR that reverts or repairs it — with the same evidence above.
 
 ---
-=======
 
 ## 10. Release Process
 

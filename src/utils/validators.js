@@ -66,7 +66,6 @@ const ajvKeywords = {
     errors: false,
   },
 };
-=======
 
 /**
  * Maximum donation amount in XLM.

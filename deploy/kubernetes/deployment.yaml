@@ -81,7 +81,6 @@ spec:
             - name: secrets
               mountPath: /var/run/secrets/app
               readOnly: true
-=======
           resources:
             requests:
               cpu: "100m"
@@ -135,7 +134,6 @@ spec:
                 path: smtp-user
               - key: smtp-password
                 path: smtp-password
-=======
   volumeClaimTemplates:
     - metadata:
         name: data
