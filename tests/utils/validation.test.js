@@ -1,5 +1,6 @@
 const {
   isValidStellarPublicKey,
+  parseStellarAddress,
   isValidStellarSecretKey,
   isValidAmount,
   isValidDateRange,
@@ -12,6 +13,22 @@ describe('Validation Utilities - Unit Tests', () => {
     test('should accept valid Stellar public key starting when G', () => {
       const validKey = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
       expect(isValidStellarPublicKey(validKey)).toBe(true);
+    });
+
+    test('accepts and separates the SEP-23 muxed account test vector', () => {
+      const muxed = 'MA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJUAAAAAAAAAAAACJUQ';
+      expect(isValidStellarPublicKey(muxed)).toBe(true);
+      expect(parseStellarAddress(muxed)).toEqual({
+        address: muxed,
+        publicKey: 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ',
+        muxedId: '0',
+      });
+    });
+
+    test('rejects invalid SEP-23 muxed account checksums', () => {
+      expect(isValidStellarPublicKey(
+        'MA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJUAAAAAAAAAAAACJUR'
+      )).toBe(false);
     });
 
     test('should reject key not starting when G', () => {

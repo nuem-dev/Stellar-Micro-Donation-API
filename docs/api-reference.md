@@ -86,6 +86,8 @@ Create a new donation.
 }
 ```
 
+`senderPublicKey` and `recipientPublicKey` accept classic 56-character `G` addresses or 69-character SEP-23 muxed `M` addresses. Donation responses preserve the supplied address and include its base account (`donorAccount` / `recipientAccount`) and muxed ID (`donorMuxedId` / `recipientMuxedId`) when present.
+
 **Response 201:**
 ```json
 {

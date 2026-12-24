@@ -43,6 +43,7 @@ const { parseAssetInput } = require('../../utils/stellarAsset');
 const Cache = require('../../utils/cache');
 const donationEvents = require('../../events/donationEvents');
 const { toStroops, stroopsToString } = require('../../utils/money');
+const { parseStellarAddress } = require('../../utils/validators');
 
 const {
   donationIdParamSchema,
@@ -51,6 +52,25 @@ const {
   applyNotePrivacy,
   LIFECYCLE_STAGES,
 } = require('./helpers');
+
+function addAddressFilter(conditions, params, column, value) {
+  const parsed = parseStellarAddress(value);
+  if (!parsed) {
+    conditions.push(`${column} = ?`);
+    params.push(value);
+    return;
+  }
+
+  conditions.push(`${column} = ?`);
+  params.push(parsed.publicKey);
+  if (parsed.muxedId !== null) {
+    const muxedColumn = column.endsWith('donor')
+      ? column.replace(/donor$/, 'donor_muxed_id')
+      : column.replace(/recipient$/, 'recipient_muxed_id');
+    conditions.push(`${muxedColumn} = ?`);
+    params.push(parsed.muxedId);
+  }
+}
 
 const donationService = new DonationService(getStellarService());
 const stellarService = getStellarService();
@@ -757,8 +777,8 @@ router.get('/search', checkPermission(PERMISSIONS.DONATIONS_READ), asyncHandler(
       if (startDate) { storeConditions.push('ds.timestamp >= ?'); storeParams.push(startDate); }
       if (endDate) { storeConditions.push('ds.timestamp <= ?'); storeParams.push(endDate); }
       if (status) { storeConditions.push('ds.status = ?'); storeParams.push(status); }
-      if (senderPublicKey) { storeConditions.push('ds.donor = ?'); storeParams.push(senderPublicKey); }
-      if (recipientPublicKey) { storeConditions.push('ds.recipient = ?'); storeParams.push(recipientPublicKey); }
+      if (senderPublicKey) addAddressFilter(storeConditions, storeParams, 'ds.donor', senderPublicKey);
+      if (recipientPublicKey) addAddressFilter(storeConditions, storeParams, 'ds.recipient', recipientPublicKey);
 
       const storeWhere = storeConditions.length > 0 ? 'AND ' + storeConditions.join(' AND ') : '';
 
@@ -790,8 +810,12 @@ router.get('/search', checkPermission(PERMISSIONS.DONATIONS_READ), asyncHandler(
         try { parsed = JSON.parse(r.data || '{}'); } catch { /* ignore */ }
         return {
           id: r.id,
-          donor: r.donor,
-          recipient: r.recipient,
+          donor: parsed.donor ?? r.donor,
+          recipient: parsed.recipient ?? r.recipient,
+          donorAccount: parsed.donorAccount ?? null,
+          donorMuxedId: parsed.donorMuxedId ?? null,
+          recipientAccount: parsed.recipientAccount ?? null,
+          recipientMuxedId: parsed.recipientMuxedId ?? null,
           amount: r.amount_text,
           status: r.status,
           timestamp: r.timestamp,
@@ -811,8 +835,8 @@ router.get('/search', checkPermission(PERMISSIONS.DONATIONS_READ), asyncHandler(
       if (startDate) { conditions.push('timestamp >= ?'); params.push(startDate); }
       if (endDate) { conditions.push('timestamp <= ?'); params.push(endDate); }
       if (status) { conditions.push('status = ?'); params.push(status); }
-      if (senderPublicKey) { conditions.push('donor = ?'); params.push(senderPublicKey); }
-      if (recipientPublicKey) { conditions.push('recipient = ?'); params.push(recipientPublicKey); }
+      if (senderPublicKey) addAddressFilter(conditions, params, 'donor', senderPublicKey);
+      if (recipientPublicKey) addAddressFilter(conditions, params, 'recipient', recipientPublicKey);
       conditions.push('deleted_at IS NULL');
 
       const whereClause = 'WHERE ' + conditions.join(' AND ');
@@ -835,8 +859,12 @@ router.get('/search', checkPermission(PERMISSIONS.DONATIONS_READ), asyncHandler(
         try { parsed = JSON.parse(r.data || '{}'); } catch { /* ignore */ }
         return {
           id: r.id,
-          donor: r.donor,
-          recipient: r.recipient,
+          donor: parsed.donor ?? r.donor,
+          recipient: parsed.recipient ?? r.recipient,
+          donorAccount: parsed.donorAccount ?? null,
+          donorMuxedId: parsed.donorMuxedId ?? null,
+          recipientAccount: parsed.recipientAccount ?? null,
+          recipientMuxedId: parsed.recipientMuxedId ?? null,
           amount: r.amount_text,
           status: r.status,
           timestamp: r.timestamp,

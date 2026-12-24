@@ -26,6 +26,18 @@ const WebhookService = require('../WebhookService');
 const Cache = require('../../utils/cache');
 const { readEnv } = require('../../config/env');
 const { toStroops } = require('../../utils/money');
+const { parseStellarAddress } = require('../../utils/validators');
+
+function matchesStellarAddress(expectedAddress, actualAddress, actualMuxedId) {
+  const expected = parseStellarAddress(expectedAddress);
+  const actual = parseStellarAddress(actualAddress);
+  if (!expected || !actual) return expectedAddress === actualAddress;
+
+  const muxedId = actualMuxedId === undefined || actualMuxedId === null
+    ? actual.muxedId
+    : String(actualMuxedId);
+  return expected.publicKey === actual.publicKey && expected.muxedId === muxedId;
+}
 
 // Recipient account cache settings
 const RECIPIENT_ACCOUNT_CACHE_KEY_PREFIX = 'recipient_account:';
@@ -47,7 +59,8 @@ const methods = {
     }
 
     // Check cache first
-    const cacheKey = `${RECIPIENT_ACCOUNT_CACHE_KEY_PREFIX}${publicKey}`;
+    const accountId = parseStellarAddress(publicKey)?.publicKey || publicKey;
+    const cacheKey = `${RECIPIENT_ACCOUNT_CACHE_KEY_PREFIX}${accountId}`;
     const cachedResult = Cache.get(cacheKey);
     
     if (cachedResult !== null) {
@@ -62,7 +75,7 @@ const methods = {
     }
 
     // Cache miss - check with Stellar network
-    const info = await this.stellarService.getAccountInfo(publicKey);
+    const info = await this.stellarService.getAccountInfo(accountId);
     const exists = !info.notFound && !info.error;
 
     // Cache the result with appropriate TTL
@@ -138,20 +151,25 @@ const methods = {
           }
         }
 
-        // Compare sender (source)
-        if (onChain.source && donation.donor && onChain.source !== donation.donor) {
+        // Horizon may return the muxed address separately from its base account.
+        const onChainSource = onChain.source_account_muxed || onChain.source || onChain.source_account;
+        const onChainSourceMuxedId = onChain.source_account_muxed_id ?? onChain.source_muxed_id;
+        if (onChainSource && donation.donor &&
+            !matchesStellarAddress(donation.donor, onChainSource, onChainSourceMuxedId)) {
           throw new ValidationError(
-            `Transaction sender mismatch: on-chain ${onChain.source}, donation record ${donation.donor}`,
-            { donationId, onChainSource: onChain.source, donationDonor: donation.donor },
+            `Transaction sender mismatch: on-chain ${onChainSource}, donation record ${donation.donor}`,
+            { donationId, onChainSource, donationDonor: donation.donor },
             'VERIFICATION_FAILED'
           );
         }
 
-        // Compare recipient (destination)
-        if (onChain.destination && donation.recipient && onChain.destination !== donation.recipient) {
+        const onChainDestination = onChain.to_muxed || onChain.destination || onChain.to;
+        const onChainDestinationMuxedId = onChain.to_muxed_id ?? onChain.destination_muxed_id;
+        if (onChainDestination && donation.recipient &&
+            !matchesStellarAddress(donation.recipient, onChainDestination, onChainDestinationMuxedId)) {
           throw new ValidationError(
-            `Transaction recipient mismatch: on-chain ${onChain.destination}, donation record ${donation.recipient}`,
-            { donationId, onChainDestination: onChain.destination, donationRecipient: donation.recipient },
+            `Transaction recipient mismatch: on-chain ${onChainDestination}, donation record ${donation.recipient}`,
+            { donationId, onChainDestination, donationRecipient: donation.recipient },
             'VERIFICATION_FAILED'
           );
         }

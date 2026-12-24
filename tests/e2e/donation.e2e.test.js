@@ -22,6 +22,7 @@
 
 const request = require('supertest');
 const { v4: uuid } = require('uuid');
+const StellarSdk = require('@stellar/stellar-sdk');
 const app = require('../../src/app');
 const {
   createTestnetService,
@@ -36,6 +37,13 @@ const { withRetry } = require('./helpers/retry');
 const E2E_API_KEY = 'e2e-test-key';
 const E2E_ADMIN_KEY = 'e2e-admin-key';
 const DONATION_AMOUNT = 1; // XLM — small enough to run many times on testnet
+
+function createMuxedAddress(publicKey, muxedId) {
+  const payload = Buffer.alloc(40);
+  Buffer.from(StellarSdk.StrKey.decodeEd25519PublicKey(publicKey)).copy(payload, 0);
+  payload.writeBigUInt64BE(BigInt(muxedId), 32);
+  return StellarSdk.StrKey.encodeMed25519PublicKey(payload);
+}
 
 // ─── Service-Layer Tests ──────────────────────────────────────────────────────
 
@@ -88,6 +96,30 @@ describe('Donation E2E — StellarService direct (no HTTP)', () => {
     expect(verification.verified).toBe(true);
     expect(verification.transaction).toBeDefined();
     expect(verification.transaction.hash).toBe(transactionId);
+  }, 60000);
+
+  it('submits and verifies a testnet payment to an SEP-23 muxed address', async () => {
+    const muxedId = '12345';
+    const muxedAddress = createMuxedAddress(recipient.publicKey, muxedId);
+    const { transactionId } = await stellarService.sendDonation({
+      sourceSecret: sender.secretKey,
+      destinationPublic: muxedAddress,
+      amount: String(DONATION_AMOUNT),
+      memo: 'e2e-muxed-destination',
+    });
+
+    const verification = await withRetry(
+      () => stellarService.verifyTransaction(transactionId),
+      { maxAttempts: 5, baseDelayMs: 2000 }
+    );
+    expect(verification.verified).toBe(true);
+
+    const operations = await withRetry(
+      () => stellarService.server.operations().forTransaction(transactionId).call(),
+      { maxAttempts: 5, baseDelayMs: 2000 }
+    );
+    expect(operations.records[0].to_muxed).toBe(muxedAddress);
+    expect(String(operations.records[0].to_muxed_id)).toBe(muxedId);
   }, 60000);
 
   it('returns the correct balance after a payment is sent', async () => {

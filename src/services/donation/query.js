@@ -17,6 +17,7 @@ const Transaction = require('../../models/transaction');
 const { ValidationError, NotFoundError, ERROR_CODES } = require('../../utils/errors');
 const { paginateCollection } = require('../../utils/pagination');
 const donationEvents = require('../../events/donationEvents');
+const { parseStellarAddress } = require('../../utils/validators');
 
 const methods = {
   /**
@@ -109,6 +110,8 @@ const methods = {
 
     const donorLower = donor ? donor.toLowerCase() : null;
     const recipientLower = recipient ? recipient.toLowerCase() : null;
+    const donorAddress = parseStellarAddress(donor);
+    const recipientAddress = parseStellarAddress(recipient);
     const memoLower = memo ? memo.toLowerCase() : null;
 
     const normalizedFilterTags = tags
@@ -123,8 +126,23 @@ const methods = {
       if (minAmt !== null && tx.amount < minAmt) return false;
       if (maxAmt !== null && tx.amount > maxAmt) return false;
       if (status && Array.isArray(status) ? !status.includes(tx.status) : (status && tx.status !== status)) return false;
-      if (donorLower && !(tx.donor || '').toLowerCase().includes(donorLower)) return false;
-      if (recipientLower && !(tx.recipient || '').toLowerCase().includes(recipientLower)) return false;
+      if (donorAddress) {
+        const transactionDonor = parseStellarAddress(tx.donor);
+        if (!transactionDonor ||
+            transactionDonor.publicKey !== donorAddress.publicKey ||
+            (donorAddress.muxedId !== null && transactionDonor.muxedId !== donorAddress.muxedId)) return false;
+      } else if (donorLower && !(tx.donor || '').toLowerCase().includes(donorLower)) {
+        return false;
+      }
+
+      if (recipientAddress) {
+        const transactionRecipient = parseStellarAddress(tx.recipient);
+        if (!transactionRecipient ||
+            transactionRecipient.publicKey !== recipientAddress.publicKey ||
+            (recipientAddress.muxedId !== null && transactionRecipient.muxedId !== recipientAddress.muxedId)) return false;
+      } else if (recipientLower && !(tx.recipient || '').toLowerCase().includes(recipientLower)) {
+        return false;
+      }
       if (memoLower && !(tx.memo || '').toLowerCase().includes(memoLower)) return false;
       if (normalizedFilterTags && normalizedFilterTags.length > 0) {
         const txTags = (Array.isArray(tx.tags) ? tx.tags : [])

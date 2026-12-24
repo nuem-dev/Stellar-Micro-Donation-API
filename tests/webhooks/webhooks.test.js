@@ -9,6 +9,8 @@ jest.mock('../../src/models/apiKeys', () => ({
   initializeApiKeysTable: jest.fn().mockResolvedValue(undefined),
   createApiKey: jest.fn(),
   listApiKeys: jest.fn(),
+  validateKey: jest.fn().mockResolvedValue(null),
+  validateApiKey: jest.fn().mockResolvedValue(null),
   getApiKeyByValue: jest.fn().mockResolvedValue({ id: 1, role: 'admin', status: 'active', key_hash: 'x' }),
   rotateApiKey: jest.fn(),
   deprecateApiKey: jest.fn(),
@@ -18,6 +20,10 @@ jest.mock('../../src/models/apiKeys', () => ({
 
 jest.mock('../../src/services/RecurringDonationScheduler', () => ({
   Class: class { start() {} stop() {} },
+}));
+
+jest.mock('../../src/utils/ssrf', () => ({
+  assertSafeOutboundUrl: jest.fn().mockResolvedValue(undefined),
 }));
 
 // Database mock — store lives inside the factory to satisfy Jest's scope rules
@@ -30,7 +36,9 @@ jest.mock('../../src/utils/database', () => {
       const id = mockStore.nextId++;
       mockStore.rows.push({
         id, url: params[0], events: params[1], secret: params[2],
-        api_key_id: params[3], created_at: new Date().toISOString(),
+        api_key_id: params[3], owner_email: params[4],
+        tls_skip_verify: params[5], tls_skip_verify_until: params[6],
+        created_at: new Date().toISOString(),
         is_active: 1, consecutive_failures: 0,
       });
       return { id, changes: 1 };
@@ -43,6 +51,15 @@ jest.mock('../../src/utils/database', () => {
       return { changes: 1 };
     }
     if (sql.includes('UPDATE webhooks')) {
+      if (sql.includes('tls_skip_verify = 0')) {
+        const w = mockStore.rows.find(h => h.id === params[0]);
+        if (w && w.tls_skip_verify === 1) {
+          w.tls_skip_verify = 0;
+          w.tls_skip_verify_until = null;
+          return { changes: 1 };
+        }
+        return { changes: 0 };
+      }
       const id = params[params.length - 1];
       const w = mockStore.rows.find(h => h.id === id);
       if (w) {
@@ -59,19 +76,48 @@ jest.mock('../../src/utils/database', () => {
     if (sql.includes('FROM webhooks')) return [...mockStore.rows];
     return [];
   });
+  const all = jest.fn().mockImplementation(async (sql, params = []) => {
+    if (sql.includes('PRAGMA table_info')) return [];
+    if (sql.includes('SELECT id, url, tls_skip_verify_until FROM webhooks')) {
+      return mockStore.rows.filter(w =>
+        w.tls_skip_verify === 1 &&
+        w.tls_skip_verify_until &&
+        w.tls_skip_verify_until <= params[0]
+      );
+    }
+    if (sql.includes('FROM webhooks') && sql.includes('tls_skip_verify = 1')) {
+      return mockStore.rows.filter(w =>
+        w.tls_skip_verify === 1 &&
+        w.tls_skip_verify_until > params[0]
+      );
+    }
+    if (sql.includes('FROM webhooks')) return [...mockStore.rows];
+    return [];
+  });
 
   return {
     initialize: jest.fn().mockResolvedValue(undefined),
     run,
     query,
-    get: jest.fn().mockResolvedValue(null),
+    all,
+    get: jest.fn().mockImplementation(async (sql, params = []) => {
+      if (sql.includes('COUNT(*) AS total FROM webhooks')) {
+        return {
+          total: mockStore.rows.filter(w =>
+            w.tls_skip_verify === 1 &&
+            w.tls_skip_verify_until > params[0]
+          ).length,
+        };
+      }
+      return null;
+    }),
     close: jest.fn().mockResolvedValue(undefined),
     _store: mockStore, // expose for test assertions
   };
 });
 
 process.env.MOCK_STELLAR = 'true';
-process.env.API_KEYS = 'test-key-1';
+process.env.API_KEYS = 'test-key-1,admin-test-key';
 
 const crypto = require('crypto');
 const http = require('http');
@@ -159,30 +205,115 @@ describe('WebhookService TLS skip-verify gating', () => {
     process.env.NODE_ENV = 'production';
     delete process.env.WEBHOOK_ALLOW_TLS_SKIP_VERIFY;
     await expect(
-      WebhookService.register({ url: 'https://example.com/hook', events: ['*'], tlsSkipVerify: true })
+      WebhookService.register({
+        url: 'https://example.com/hook',
+        events: ['*'],
+        tlsSkipVerify: true,
+        tlsSkipVerifyUntil: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      })
     ).rejects.toMatchObject({ status: 400, message: /not allowed in production/i });
   });
 
   it('allows tlsSkipVerify=true in production when break-glass flag is set', async () => {
     process.env.NODE_ENV = 'production';
     process.env.WEBHOOK_ALLOW_TLS_SKIP_VERIFY = 'break-glass';
-    const wh = await WebhookService.register({
-      url: 'https://example.com/hook',
-      events: ['*'],
-      tlsSkipVerify: true,
-    });
-    expect(wh.tlsSkipVerify).toBe(true);
+    const AuditLogService = require('../../src/services/AuditLogService');
+    const auditSpy = jest.spyOn(AuditLogService, 'log').mockResolvedValue({ id: 1 });
+    try {
+      const wh = await WebhookService.register({
+        url: 'https://example.com/hook',
+        events: ['*'],
+        tlsSkipVerify: true,
+        tlsSkipVerifyUntil: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+      });
+      expect(wh.tlsSkipVerify).toBe(true);
+      expect(wh.tlsSkipVerifyUntil).toBeDefined();
+      expect(auditSpy).toHaveBeenCalledWith(expect.objectContaining({
+        action: AuditLogService.ACTION.WEBHOOK_TLS_SKIP_VERIFY_BYPASS,
+        result: 'SUCCESS',
+        details: expect.objectContaining({ tlsSkipVerifyUntil: wh.tlsSkipVerifyUntil }),
+      }));
+    } finally {
+      auditSpy.mockRestore();
+    }
   });
 
   it('allows tlsSkipVerify=true in non-production environments', async () => {
     process.env.NODE_ENV = 'development';
     delete process.env.WEBHOOK_ALLOW_TLS_SKIP_VERIFY;
-    const wh = await WebhookService.register({
-      url: 'https://example.com/hook',
-      events: ['*'],
-      tlsSkipVerify: true,
+    const AuditLogService = require('../../src/services/AuditLogService');
+    const auditSpy = jest.spyOn(AuditLogService, 'log').mockResolvedValue({ id: 1 });
+    try {
+      const wh = await WebhookService.register({
+        url: 'https://example.com/hook',
+        events: ['*'],
+        tlsSkipVerify: true,
+        tlsSkipVerifyUntil: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+      });
+      expect(wh.tlsSkipVerify).toBe(true);
+    } finally {
+      auditSpy.mockRestore();
+    }
+  });
+
+  it('removes a TLS exception if its audit event cannot be written', async () => {
+    process.env.NODE_ENV = 'development';
+    const AuditLogService = require('../../src/services/AuditLogService');
+    const auditSpy = jest.spyOn(AuditLogService, 'log').mockImplementation(async () => {
+      expect(db._store.rows).toHaveLength(1);
+      return { success: false, error: 'audit unavailable' };
     });
-    expect(wh.tlsSkipVerify).toBe(true);
+
+    try {
+      await expect(
+        WebhookService.register({
+          url: 'https://example.com/hook',
+          events: ['*'],
+          tlsSkipVerify: true,
+          tlsSkipVerifyUntil: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        })
+      ).rejects.toMatchObject({ status: 500, message: /audit event/ });
+      expect(db._store.rows).toHaveLength(0);
+    } finally {
+      auditSpy.mockRestore();
+    }
+  });
+
+  it('requires an expiry and rejects expiries beyond seven days', async () => {
+    process.env.NODE_ENV = 'development';
+    await expect(
+      WebhookService.register({ url: 'https://example.com/hook', events: ['*'], tlsSkipVerify: true })
+    ).rejects.toMatchObject({ status: 400, message: /tlsSkipVerifyUntil/ });
+
+    await expect(
+      WebhookService.register({
+        url: 'https://example.com/hook',
+        events: ['*'],
+        tlsSkipVerify: true,
+        tlsSkipVerifyUntil: new Date(Date.now() + 8 * 24 * 60 * 60 * 1000).toISOString(),
+      })
+    ).rejects.toMatchObject({ status: 400, message: /7 days/ });
+  });
+
+  it('automatically disables and audits an expired TLS exception', async () => {
+    const AuditLogService = require('../../src/services/AuditLogService');
+    const auditSpy = jest.spyOn(AuditLogService, 'log').mockResolvedValue({ success: true });
+    const now = new Date('2026-01-08T00:00:00.000Z');
+    db._store.rows.push({
+      id: 10,
+      url: 'https://expired.example.com/hook',
+      tls_skip_verify: 1,
+      tls_skip_verify_until: '2026-01-07T00:00:00.000Z',
+    });
+
+    await expect(WebhookService.WebhookService.expireTlsSkipVerify(now)).resolves.toBe(1);
+    expect(db._store.rows[0].tls_skip_verify).toBe(0);
+    expect(db._store.rows[0].tls_skip_verify_until).toBeNull();
+    expect(auditSpy).toHaveBeenCalledWith(expect.objectContaining({
+      action: AuditLogService.ACTION.WEBHOOK_TLS_SKIP_VERIFY_EXPIRED,
+      result: 'SUCCESS',
+    }));
+    auditSpy.mockRestore();
   });
 
   it('_httpPost forces rejectUnauthorized=true in production without break-glass', async () => {
@@ -220,16 +351,16 @@ describe('WebhookService TLS skip-verify gating', () => {
 describe('WebhookService.list()', () => {
   it('returns empty array when no webhooks registered', async () => {
     const list = await WebhookService.list();
-    expect(list).toEqual([]);
+    expect(list.items).toEqual([]);
   });
 
   it('returns registered webhooks without secret', async () => {
     await WebhookService.register({ url: 'https://a.com/hook', events: ['transaction.confirmed'] });
     const list = await WebhookService.list();
 
-    expect(list).toHaveLength(1);
-    expect(list[0].url).toBe('https://a.com/hook');
-    expect(list[0].secret).toBeUndefined();
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0].url).toBe('https://a.com/hook');
+    expect(list.items[0].secret).toBeUndefined();
   });
 });
 
@@ -387,8 +518,10 @@ describe('Webhook HTTP endpoints', () => {
 
   beforeAll(() => {
     const webhooksRouter = require('../../src/routes/webhooks');
+    const { attachUserRole } = require('../../src/middleware/rbac');
     app = express();
     app.use(express.json());
+    app.use(attachUserRole());
     app.use('/webhooks', webhooksRouter);
     app.use((err, req, res, next) => {
       void next;
@@ -461,6 +594,30 @@ describe('Webhook HTTP endpoints', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].secret).toBeUndefined();
+  });
+
+  it('GET /webhooks/tls-skip-verify lists active exceptions for admins only', async () => {
+    const until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    await WebhookService.register({
+      url: 'https://list-test.com/hook',
+      events: ['*'],
+      tlsSkipVerify: true,
+      tlsSkipVerifyUntil: until,
+    });
+
+    const nonAdminRes = await request(app)
+      .get('/webhooks/tls-skip-verify')
+      .set('X-API-Key', 'test-key-1');
+    expect(nonAdminRes.status).toBe(403);
+
+    const res = await request(app)
+      .get('/webhooks/tls-skip-verify')
+      .set('X-API-Key', 'admin-test-key');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].tlsSkipVerifyUntil).toBe(until);
     expect(res.body.data[0].secret).toBeUndefined();
   });
 

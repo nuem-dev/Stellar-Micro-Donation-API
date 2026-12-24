@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { ValidationError, NotFoundError, BusinessLogicError, ERROR_CODES } = require('../../utils/errors');
 const log = require('../../utils/log');
 const { isSameAsset, serializeAsset } = require('../../utils/stellarAsset');
+const { parseStellarAddress } = require('../../utils/validators');
 
 const NATIVE_ASSET = { type: 'native', code: 'XLM', issuer: null };
 
@@ -152,11 +153,15 @@ class MockPayments {
       if (!sourceWallet) {
         throw new ValidationError('Invalid source secret key. The provided secret key does not match any account.');
       }
-      if (sourceWallet.publicKey === destinationPublic) {
+      const destinationAddress = parseStellarAddress(destinationPublic);
+      if (!destinationAddress) {
+        throw new ValidationError('Invalid destination Stellar address');
+      }
+      if (sourceWallet.publicKey === destinationAddress.publicKey) {
         throw new ValidationError('Source and destination accounts cannot be the same.');
       }
 
-      const destWallet = this.service.wallets.get(destinationPublic);
+      const destWallet = this.service.wallets.get(destinationAddress.publicKey);
       if (!destWallet) {
         throw new NotFoundError(
           `Destination account not found. The account ${destinationPublic} does not exist on the network.`,
@@ -281,7 +286,11 @@ class MockPayments {
         throw new ValidationError('Invalid source secret key. The provided secret key does not match any account.');
       }
 
-      const destWallet = this.service.wallets.get(options.destinationPublic);
+      const destinationAddress = parseStellarAddress(options.destinationPublic);
+      if (!destinationAddress) {
+        throw new ValidationError('Invalid destination Stellar address');
+      }
+      const destWallet = this.service.wallets.get(destinationAddress.publicKey);
       if (!destWallet) {
         throw new NotFoundError(
           `Destination account not found. The account ${options.destinationPublic} does not exist on the network.`,

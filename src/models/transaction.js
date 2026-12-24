@@ -28,6 +28,7 @@ const {
 } = require('../utils/transactionStateMachine');
 const log = require('../utils/log');
 const { toStroops } = require('../utils/money');
+const { parseStellarAddress } = require('../utils/validators');
 
 // ── Store state ──────────────────────────────────────────────────────────────
 
@@ -45,6 +46,17 @@ function _rowToTx(row) {
     log.warn('TRANSACTION_MODEL', 'Skipping corrupt donations_store row', { error: err.message });
     return null;
   }
+}
+
+function matchesAddressFilter(storedAddress, requestedAddress) {
+  const requested = parseStellarAddress(requestedAddress);
+  if (!requested) return storedAddress === requestedAddress;
+  const stored = parseStellarAddress(storedAddress);
+  return Boolean(
+    stored &&
+    stored.publicKey === requested.publicKey &&
+    (requested.muxedId === null || stored.muxedId === requested.muxedId)
+  );
 }
 
 /** Read a single transaction by id (or idempotency key) from SQLite. */
@@ -69,13 +81,19 @@ function _persist(tx) {
   const Database = require('../utils/database');
   const amountStroops = Number.isInteger(tx.amount) ? tx.amount : null;
   const data = JSON.stringify(tx);
+  const donorAddress = parseStellarAddress(tx.donor);
+  const recipientAddress = parseStellarAddress(tx.recipient);
 
   return Database.run(
     `INSERT INTO donations_store
-       (id, donor, recipient, amount_stroops, amount_text, status,
+       (id, donor, recipient, donor_muxed_id, recipient_muxed_id, amount_stroops, amount_text, status,
         idempotency_key, stellar_tx_id, timestamp, status_updated_at, deleted_at, valid_after, valid_before, data)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
+       donor = excluded.donor,
+       recipient = excluded.recipient,
+       donor_muxed_id = excluded.donor_muxed_id,
+       recipient_muxed_id = excluded.recipient_muxed_id,
        status = excluded.status,
        stellar_tx_id = excluded.stellar_tx_id,
        status_updated_at = excluded.status_updated_at,
@@ -85,8 +103,10 @@ function _persist(tx) {
        data = excluded.data`,
     [
       tx.id,
-      tx.donor || null,
-      tx.recipient || null,
+      donorAddress?.publicKey || null,
+      recipientAddress?.publicKey || null,
+      donorAddress?.muxedId || null,
+      recipientAddress?.muxedId || null,
       amountStroops,
       String(tx.amount ?? ''),
       tx.status || 'pending',
@@ -216,6 +236,8 @@ class Transaction {
   static create(transactionData) {
     const normalizedStatus = normalizeState(transactionData.status || TRANSACTION_STATES.PENDING);
     assertValidState(normalizedStatus, 'status');
+    const donorAddress = parseStellarAddress(transactionData.donor);
+    const recipientAddress = parseStellarAddress(transactionData.recipient);
 
     // Idempotency check
     if (transactionData.idempotencyKey) {
@@ -232,6 +254,10 @@ class Transaction {
       amount: transactionData.amount,
       donor: transactionData.donor,
       recipient: transactionData.recipient,
+      donorAccount: donorAddress?.publicKey || null,
+      donorMuxedId: donorAddress?.muxedId || null,
+      recipientAccount: recipientAddress?.publicKey || null,
+      recipientMuxedId: recipientAddress?.muxedId || null,
       memo: transactionData.memo || '',
       memoType: transactionData.memoType || 'text',
       memoHash: transactionData.memoHash || null,
@@ -364,10 +390,10 @@ class Transaction {
     const predicates = [];
 
     if (effectiveFrom) {
-      predicates.push(t => t.donor === effectiveFrom);
+      predicates.push(t => matchesAddressFilter(t.donor, effectiveFrom));
     }
     if (effectiveTo) {
-      predicates.push(t => t.recipient === effectiveTo);
+      predicates.push(t => matchesAddressFilter(t.recipient, effectiveTo));
     }
     if (amountMin != null) {
       const min = toStroops(amountMin);

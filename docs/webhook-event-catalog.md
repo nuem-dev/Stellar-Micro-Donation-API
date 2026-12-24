@@ -62,7 +62,10 @@ POST /webhooks
 | `events` | string[] | Yes | List of event types to subscribe to; use `["*"]` for all |
 | `secret` | string | No | Your HMAC secret. If omitted, one is generated and returned once. Store it securely. |
 | `ownerEmail` | string | No | Notified when repeated delivery failures occur |
-| `tlsSkipVerify` | boolean | No | Skip TLS verification (dev/staging only; never production) |
+| `tlsSkipVerify` | boolean | No | Disable TLS certificate verification temporarily. This break-glass option requires `tlsSkipVerifyUntil`; production use also requires `WEBHOOK_ALLOW_TLS_SKIP_VERIFY=break-glass`. |
+| `tlsSkipVerifyUntil` | string | Required when `tlsSkipVerify` is `true` | ISO 8601 expiry timestamp, no more than 7 days in the future. Verification is automatically re-enabled at expiry. |
+
+Admins can inspect active exceptions with `GET /api/v1/webhooks/tls-skip-verify`. Expired exceptions are removed from the listing and written to the audit log.
 
 ---
 

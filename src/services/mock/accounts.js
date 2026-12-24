@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { ValidationError, NotFoundError, BusinessLogicError, ERROR_CODES } = require('../../utils/errors');
 const log = require('../../utils/log');
 const { validateHomeDomain } = require('../../utils/homeDomain');
+const { parseStellarAddress, isValidStellarPublicKey } = require('../../utils/validators');
 
 const NATIVE_ASSET = { type: 'native', code: 'XLM', issuer: null };
 
@@ -35,7 +36,8 @@ class MockAccounts {
       this.service._validatePublicKey(publicKey);
       this.service._simulateFailure();
 
-      const wallet = this.service.wallets.get(publicKey);
+      const accountId = parseStellarAddress(publicKey)?.publicKey || publicKey;
+      const wallet = this.service.wallets.get(accountId);
       if (!wallet) {
         throw new NotFoundError(
           `Account not found. The account ${publicKey} does not exist on the network.`,
@@ -114,18 +116,19 @@ class MockAccounts {
   }
 
   async loadAccount(address) {
-    if (!this.service.isValidAddress(address)) {
+    const accountId = parseStellarAddress(address)?.publicKey;
+    if (!accountId || !this.service.isValidAddress(address)) {
       throw new ValidationError('Invalid Stellar address');
     }
 
-    const account = this.service.wallets.get(address);
+    const account = this.service.wallets.get(accountId);
     if (!account) {
       throw new NotFoundError('Account not found in mock wallets', ERROR_CODES.WALLET_NOT_FOUND);
     }
 
     return {
-      id: address, // Added for compatibility with property tests expecting 'id'
-      accountId: () => address,
+      id: accountId, // Added for compatibility with property tests expecting 'id'
+      accountId: () => accountId,
       sequence: account.sequence || '1', // Added for compatibility with property tests expecting 'sequence'
       sequenceNumber: () => account.sequence || '1',
       balances: account.balances || [{ asset_type: 'native', balance: account.balance || '0.0000000' }],
@@ -233,7 +236,7 @@ class MockAccounts {
   }
 
   isValidAddress(address) {
-    return typeof address === 'string' && /^G[A-Z2-7]{55}$/.test(address);
+    return isValidStellarPublicKey(address);
   }
 
   async getHomeDomain(publicKey) {

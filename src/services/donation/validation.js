@@ -19,6 +19,7 @@ const donationValidator = require('../../utils/donationValidator');
 const memoValidator = require('../../utils/memoValidator');
 const { ValidationError, NotFoundError, ERROR_CODES } = require('../../utils/errors');
 const { PREDEFINED_TAGS } = require('../../constants/tags');
+const { parseStellarAddress } = require('../../utils/validators');
 
 const methods = {
   /**
@@ -154,12 +155,13 @@ const methods = {
    * @returns {string|null} Secret key or null when no payment signer is available.
    */
   resolvePaymentSourceSecret(donor) {
+    const donorPublicKey = parseStellarAddress(donor)?.publicKey || donor;
     if (
-      donor &&
+      donorPublicKey &&
       this.stellarService &&
       typeof this.stellarService.getSecretForPublicKey === 'function'
     ) {
-      const donorSecret = this.stellarService.getSecretForPublicKey(donor);
+      const donorSecret = this.stellarService.getSecretForPublicKey(donorPublicKey);
       if (donorSecret) {
         return donorSecret;
       }

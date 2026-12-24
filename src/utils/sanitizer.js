@@ -365,7 +365,7 @@ function sanitizeStellarAddress(address) {
   sanitized = removeControlCharacters(sanitized, false);
   sanitized = removeAnsiSequences(sanitized);
 
-  const STELLAR_ADDRESS_MAX_LENGTH = 56;
+  const STELLAR_ADDRESS_MAX_LENGTH = 69;
   if (sanitized.length > STELLAR_ADDRESS_MAX_LENGTH) {
     sanitized = sanitized.substring(0, STELLAR_ADDRESS_MAX_LENGTH);
   }

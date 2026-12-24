@@ -215,6 +215,15 @@ async function startServer(app, overrideServices = {}) {
         await require('../services/rateLimitStores').initializeRateLimitStore();
 
         await WebhookService.WebhookService.initTable();
+        if (process.env.NODE_ENV !== 'test') {
+          await WebhookService.WebhookService.expireTlsSkipVerify();
+          const tlsSkipVerifyExpiryTimer = timerRegistry.createInterval(() => {
+            WebhookService.WebhookService.expireTlsSkipVerify().catch((err) => {
+              log.error('WEBHOOK_SERVICE', 'TLS verification expiry job failed', { error: err.message });
+            });
+          }, 60 * 1000, 'webhook-tls-skip-verify-expiry');
+          tlsSkipVerifyExpiryTimer.unref();
+        }
         await validateRBAC();
         await DonationExportService.initialize();
         AuditLogService.startAutoFlush();

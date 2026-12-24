@@ -46,6 +46,7 @@ const RETRY_DELAYS_MS = [
   24 * 60 * 60 * 1000  // 24 hours
 ];
 const RETRY_MAX_ATTEMPTS = 5;
+const TLS_SKIP_VERIFY_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 
 class WebhookService {
   /**
@@ -61,11 +62,24 @@ class WebhookService {
         events TEXT NOT NULL,
         secret TEXT,
         api_key_id INTEGER,
+        tls_skip_verify INTEGER NOT NULL DEFAULT 0,
+        tls_skip_verify_until TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
         consecutive_failures INTEGER NOT NULL DEFAULT 0,
         owner_email TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
+    `);
+    const webhookColumns = await Database.all('PRAGMA table_info(webhooks)');
+    if (!webhookColumns.some((column) => column.name === 'tls_skip_verify')) {
+      await Database.run('ALTER TABLE webhooks ADD COLUMN tls_skip_verify INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!webhookColumns.some((column) => column.name === 'tls_skip_verify_until')) {
+      await Database.run('ALTER TABLE webhooks ADD COLUMN tls_skip_verify_until TEXT');
+    }
+    await Database.run(`
+      CREATE INDEX IF NOT EXISTS idx_webhooks_tls_skip_verify_until
+      ON webhooks(tls_skip_verify, tls_skip_verify_until)
     `);
     await Database.run(`
       CREATE TABLE IF NOT EXISTS webhook_retries (
@@ -122,7 +136,16 @@ class WebhookService {
    * @param {string} [params.ownerEmail]
    * @returns {Promise<Object>}
    */
-  async register({ url, events, apiKeyId = null, ownerEmail = null, tlsSkipVerify = false, requestId = null, ipAddress = null }) {
+  async register({
+    url,
+    events,
+    apiKeyId = null,
+    ownerEmail = null,
+    tlsSkipVerify = false,
+    tlsSkipVerifyUntil = null,
+    requestId = null,
+    ipAddress = null,
+  }) {
     if (!url) { const e = new Error('url is required'); e.status = 400; throw e; }
     if (!events || events.length === 0) { const e = new Error('events must be a non-empty array'); e.status = 400; throw e; }
 
@@ -138,13 +161,32 @@ class WebhookService {
       }
     }
 
+    let tlsSkipVerifyExpiry = null;
+    if (tlsSkipVerify) {
+      const expiryMs = typeof tlsSkipVerifyUntil === 'string'
+        ? Date.parse(tlsSkipVerifyUntil)
+        : NaN;
+      const now = Date.now();
+      if (!Number.isFinite(expiryMs) || !/[zZ]|[+-]\d{2}:\d{2}$/.test(tlsSkipVerifyUntil)) {
+        const e = new Error('tlsSkipVerifyUntil must be a future ISO 8601 timestamp'); e.status = 400; throw e;
+      }
+      if (expiryMs <= now) {
+        const e = new Error('tlsSkipVerifyUntil must be in the future'); e.status = 400; throw e;
+      }
+      if (expiryMs > now + TLS_SKIP_VERIFY_MAX_MS) {
+        const e = new Error('tlsSkipVerifyUntil cannot be more than 7 days in the future'); e.status = 400; throw e;
+      }
+      tlsSkipVerifyExpiry = new Date(expiryMs).toISOString();
+    }
+
+    let tlsSkipVerifyAudit = null;
     if (tlsSkipVerify) {
       const AuditLogService = require('./AuditLogService');
       const isProduction = process.env.NODE_ENV === 'production';
       const breakGlass = process.env.WEBHOOK_ALLOW_TLS_SKIP_VERIFY === 'break-glass';
       const blocked = isProduction && !breakGlass;
 
-      await AuditLogService.log({
+      const audit = {
         category: AuditLogService.CATEGORY.CONFIGURATION,
         action: blocked
           ? AuditLogService.ACTION.WEBHOOK_TLS_SKIP_VERIFY_BLOCKED
@@ -159,24 +201,25 @@ class WebhookService {
         details: {
           url,
           events,
+          tlsSkipVerifyUntil: tlsSkipVerifyExpiry,
           breakGlassActive: breakGlass,
           nodeEnv: process.env.NODE_ENV || 'unknown',
         },
         reason: blocked
           ? 'tlsSkipVerify rejected in production without break-glass flag'
           : 'TLS verification bypass registered',
-      }).catch(bestEffort('src/services/WebhookService.js:158'));
+      };
 
       if (blocked) {
+        await AuditLogService.log(audit).catch(bestEffort('src/services/WebhookService.js:158'));
         const e = new Error('tlsSkipVerify is not allowed in production'); e.status = 400; throw e;
       }
 
-      log.warn('WEBHOOK_SERVICE', 'TLS verification bypass registered', {
-        url,
-        apiKeyId,
+      tlsSkipVerifyAudit = {
+        AuditLogService,
+        audit,
         breakGlass,
-        nodeEnv: process.env.NODE_ENV,
-      });
+      };
     }
 
     // SSRF protection — validate host is not private/loopback/metadata
@@ -191,6 +234,10 @@ class WebhookService {
       throw e;
     }
 
+    if (tlsSkipVerifyExpiry && Date.parse(tlsSkipVerifyExpiry) <= Date.now()) {
+      const e = new Error('tlsSkipVerifyUntil must be in the future'); e.status = 400; throw e;
+    }
+
     // Always generate a 32-byte random secret server-side; never accept caller-supplied secrets
     const plaintextSecret = crypto.randomBytes(32).toString('hex');
     const encryptedSecret = EncryptionService.encryptField(plaintextSecret);
@@ -198,11 +245,143 @@ class WebhookService {
 
     const Database = require('../utils/database');
     const result = await Database.run(
-      `INSERT INTO webhooks (url, events, secret, api_key_id, owner_email, tls_skip_verify) VALUES (?, ?, ?, ?, ?, ?)`,
-      [url, eventsStr, encryptedSecret, apiKeyId, ownerEmail, tlsSkipVerify ? 1 : 0]
+      `INSERT INTO webhooks
+       (url, events, secret, api_key_id, owner_email, tls_skip_verify, tls_skip_verify_until)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [url, eventsStr, encryptedSecret, apiKeyId, ownerEmail, tlsSkipVerify ? 1 : 0, tlsSkipVerifyExpiry]
     );
+    if (tlsSkipVerifyAudit) {
+      try {
+        const audit = await tlsSkipVerifyAudit.AuditLogService.log(tlsSkipVerifyAudit.audit);
+        if (!audit || audit.success === false) {
+          throw new Error('Audit log write failed');
+        }
+        log.warn('WEBHOOK_SERVICE', 'TLS verification bypass registered', {
+          url,
+          apiKeyId,
+          breakGlass: tlsSkipVerifyAudit.breakGlass,
+          nodeEnv: process.env.NODE_ENV,
+        });
+      } catch (auditError) {
+        try {
+          await Database.run('DELETE FROM webhooks WHERE id = ?', [result.id]);
+        } catch (cleanupError) {
+          log.error('WEBHOOK_SERVICE', 'Could not remove unaudited TLS verification exception', {
+            webhookId: result.id,
+            error: cleanupError.message,
+          });
+        }
+        log.error('WEBHOOK_SERVICE', 'Could not audit TLS verification exception registration', {
+          webhookId: result.id,
+          error: auditError.message,
+        });
+        const e = new Error('Could not record the TLS verification exception audit event');
+        e.status = 500;
+        throw e;
+      }
+    }
     // Return plaintext secret once — it cannot be retrieved again, only rotated
-    return { id: result.id, url, events, secret: plaintextSecret, isActive: true, ownerEmail, tlsSkipVerify: !!tlsSkipVerify };
+    return {
+      id: result.id,
+      url,
+      events,
+      secret: plaintextSecret,
+      isActive: true,
+      ownerEmail,
+      tlsSkipVerify: !!tlsSkipVerify,
+      tlsSkipVerifyUntil: tlsSkipVerifyExpiry,
+    };
+  }
+
+  /**
+   * Disable expired TLS verification exceptions and audit each successful change.
+   * @param {Date} [now]
+   * @returns {Promise<number>} Number of exceptions expired.
+   */
+  static async expireTlsSkipVerify(now = new Date()) {
+    const Database = require('../utils/database');
+    const AuditLogService = require('./AuditLogService');
+    const nowIso = now.toISOString();
+    const expired = await Database.all(
+      `SELECT id, url, tls_skip_verify_until FROM webhooks
+       WHERE tls_skip_verify = 1
+         AND tls_skip_verify_until IS NOT NULL
+         AND tls_skip_verify_until <= ?`,
+      [nowIso]
+    );
+
+    let count = 0;
+    for (const webhook of expired) {
+      const update = await Database.run(
+        `UPDATE webhooks
+         SET tls_skip_verify = 0, tls_skip_verify_until = NULL
+         WHERE id = ? AND tls_skip_verify = 1 AND tls_skip_verify_until <= ?`,
+        [webhook.id, nowIso]
+      );
+      if (!update || update.changes === 0) continue;
+
+      count += 1;
+      const audit = await AuditLogService.log({
+        category: AuditLogService.CATEGORY.CONFIGURATION,
+        action: AuditLogService.ACTION.WEBHOOK_TLS_SKIP_VERIFY_EXPIRED,
+        severity: AuditLogService.SEVERITY.HIGH,
+        result: 'SUCCESS',
+        userId: 'system',
+        requestId: 'webhook-tls-expiry',
+        details: {
+          webhookId: webhook.id,
+          url: webhook.url,
+          expiredAt: webhook.tls_skip_verify_until,
+        },
+        reason: 'TLS verification automatically re-enabled after the break-glass expiry',
+      });
+      if (audit && audit.success === false) {
+        log.error('WEBHOOK_SERVICE', 'Could not audit expired TLS verification exception', {
+          webhookId: webhook.id,
+          error: audit.error,
+        });
+      }
+      log.info('WEBHOOK_SERVICE', 'TLS verification re-enabled after expiry', {
+        webhookId: webhook.id,
+        expiredAt: webhook.tls_skip_verify_until,
+      });
+    }
+    return count;
+  }
+
+  /**
+   * List active webhooks whose TLS certificate verification is disabled.
+   * @param {{ limit?: number, offset?: number }} [options]
+   * @returns {Promise<{items: Object[], total: number}>}
+   */
+  static async listTlsSkipVerify({ limit = 50, offset = 0 } = {}) {
+    const Database = require('../utils/database');
+    await WebhookService.expireTlsSkipVerify();
+    const now = new Date().toISOString();
+    const where = `WHERE tls_skip_verify = 1 AND tls_skip_verify_until > ?`;
+    const [countRow, rows] = await Promise.all([
+      Database.get(`SELECT COUNT(*) AS total FROM webhooks ${where}`, [now]),
+      Database.all(
+        `SELECT id, url, events, api_key_id, owner_email, tls_skip_verify_until, created_at
+         FROM webhooks ${where}
+         ORDER BY tls_skip_verify_until ASC, id ASC
+         LIMIT ? OFFSET ?`,
+        [now, limit, offset]
+      ),
+    ]);
+
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        url: row.url,
+        events: (() => { try { return JSON.parse(row.events); } catch { return row.events; } })(),
+        apiKeyId: row.api_key_id,
+        ownerEmail: row.owner_email,
+        tlsSkipVerifyUntil: row.tls_skip_verify_until,
+        createdAt: row.created_at,
+      })),
+      total: countRow?.total || 0,
+    };
   }
 
   /**
@@ -690,9 +869,12 @@ class WebhookService {
     const signature = WebhookService._sign(body, plaintextSecret, timestamp);
 
     try {
+      const tlsSkipVerify = webhook.tls_skip_verify === 1 &&
+        typeof webhook.tls_skip_verify_until === 'string' &&
+        Date.parse(webhook.tls_skip_verify_until) > Date.now();
       const result = await traceWebhookDelivery(
         { url: webhook.url, event, webhookId: webhook.id, attempt },
-        () => WebhookService._httpPost(webhook.url, body, signature, correlationHeaders, !!webhook.tls_skip_verify, webhook.id, timestamp)
+        () => WebhookService._httpPost(webhook.url, body, signature, correlationHeaders, tlsSkipVerify, webhook.id, timestamp)
       );
 
       // A non-2xx response is a delivery failure: it must drive the retry /

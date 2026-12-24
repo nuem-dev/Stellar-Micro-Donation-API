@@ -236,11 +236,11 @@ const transactionListQuerySchema = validateSchema({
       // Legacy aliases (kept for backward compat)
       startDate: { type: 'string', required: false },
       endDate:   { type: 'string', required: false },
-      senderPublicKey:    { type: 'string', required: false, trim: true, maxLength: 56 },
-      recipientPublicKey: { type: 'string', required: false, trim: true, maxLength: 56 },
+      senderPublicKey:    { type: 'string', required: false, trim: true, maxLength: 69 },
+      recipientPublicKey: { type: 'string', required: false, trim: true, maxLength: 69 },
       // New compound-filter params (#1578)
-      fromAddress:   { type: 'string', required: false, trim: true, maxLength: 56 },
-      toAddress:     { type: 'string', required: false, trim: true, maxLength: 56 },
+      fromAddress:   { type: 'string', required: false, trim: true, maxLength: 69 },
+      toAddress:     { type: 'string', required: false, trim: true, maxLength: 69 },
       dateFrom:      { type: 'string', required: false },
       dateTo:        { type: 'string', required: false },
       amountMin: {

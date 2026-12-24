@@ -62,7 +62,7 @@ const createDonationSchema = validateSchema({
           if (typeof value === 'string' && value.includes('*')) return true;
           return isValidStellarPublicKey(value)
             ? true
-            : 'address must be a valid Stellar public key (56-character Ed25519 public key starting with G)';
+            : 'address must be a valid Stellar public or muxed account address';
         },
       },
       senderId: { types: ['number', 'numberString', 'string'], required: false, nullable: true },

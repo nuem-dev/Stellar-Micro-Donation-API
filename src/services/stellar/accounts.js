@@ -15,6 +15,7 @@ const StellarSdk = require('./sdk.js');
 const log = require('../../utils/log');
 const { ValidationError } = require('../../utils/errors');
 const { validateHomeDomain } = require('../../utils/homeDomain');
+const { isValidStellarPublicKey, parseStellarAddress } = require('../../utils/validators');
 
 class StellarAccounts {
   constructor(stellarService) {
@@ -30,8 +31,9 @@ class StellarAccounts {
   }
 
   async getBalance(publicKey) {
+    const accountId = parseStellarAddress(publicKey)?.publicKey || publicKey;
     const account = await this.stellarService._executeWithRetry(
-      () => this.stellarService.server.loadAccount(publicKey),
+      () => this.stellarService.server.loadAccount(accountId),
       'getBalance'
     );
 
@@ -68,9 +70,10 @@ class StellarAccounts {
   }
 
   async isAccountFunded(publicKey) {
+    const accountId = parseStellarAddress(publicKey)?.publicKey || publicKey;
     try {
       await this.stellarService._executeWithRetry(
-        () => this.stellarService.server.loadAccount(publicKey),
+        () => this.stellarService.server.loadAccount(accountId),
         'isAccountFunded'
       );
       return true;
@@ -83,8 +86,9 @@ class StellarAccounts {
   }
 
   async loadAccount(publicKey) {
+    const accountId = parseStellarAddress(publicKey)?.publicKey || publicKey;
     return this.stellarService._executeWithRetry(
-      () => this.stellarService.server.loadAccount(publicKey),
+      () => this.stellarService.server.loadAccount(accountId),
       'loadAccount'
     );
   }
@@ -182,12 +186,7 @@ class StellarAccounts {
   }
 
   isValidAddress(address) {
-    try {
-      StellarSdk.StrKey.decodeEd25519PublicKey(address);
-      return true;
-    } catch {
-      return false;
-    }
+    return isValidStellarPublicKey(address);
   }
 
   async bumpSequence(secret, bumpTo) {

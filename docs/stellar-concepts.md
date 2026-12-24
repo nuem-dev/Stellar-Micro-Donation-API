@@ -26,6 +26,8 @@ GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H
 
 In this codebase, `senderPublicKey` and `recipientPublicKey` in donation requests are Stellar public keys. The corresponding **secret key** (starts with `S`) is never stored by this API — it's used client-side to sign transactions.
 
+Stellar also supports **muxed accounts** (SEP-23): 69-character `M` addresses that combine a base `G` account with an unsigned 64-bit sub-account ID. Donation requests accept either form. The API stores the base account and muxed ID separately for querying, returns the original address, and submits the `M` address as the payment destination.
+
 ## Horizon API
 
 Horizon is Stellar's HTTP API server. This project uses it to:

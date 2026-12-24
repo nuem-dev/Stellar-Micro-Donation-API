@@ -485,7 +485,7 @@ npm run config:check      # what CI runs: schema covers src/, generated files ar
 | `FEATURE_FLAGS` | string | — | no | JSON object of feature-flag overrides, e.g. `{"newDonationFlow":true}`. See [docs/feature-flags-runtime.md](./feature-flags-runtime.md) |
 | `FEDERATION_DOMAIN` | string | — | no | Domain used for Stellar federation lookups |
 | `FEDERATION_RECORDS` | string | — | no | JSON-encoded static federation records for local development, bypassing live federation lookups |
-| `WEBHOOK_ALLOW_TLS_SKIP_VERIFY` | string | — | no | Set to `break-glass` to allow webhooks with TLS verification disabled in production. Any other value is ignored |
+| `WEBHOOK_ALLOW_TLS_SKIP_VERIFY` | string | — | no | Set to `break-glass` to allow time-limited webhook TLS verification exceptions in production. Any other value is ignored; the exception still requires an expiry within 7 days. |
 | `WEBHOOK_RETRY_BATCH_SIZE` | integer | `50` | no | Maximum number of failed webhook deliveries retried per worker tick Minimum: 1. |
 | `WEBHOOK_RETRY_INTERVAL_MS` | integer | `30000` | no | Interval (ms) of the outgoing-webhook retry worker Minimum: 1. |
 | `XLM_USDC_ASSET` | string | — | no | `CODE:ISSUER` of the stablecoin used for the Stellar DEX price fallback. The XLM/USD rate is the mid-market price of this orderbook when CoinGecko is unavailable |

@@ -5,6 +5,7 @@ const { ValidationError, BusinessLogicError, ERROR_CODES } = require('../utils/e
 const log = require('../utils/log');
 const { readEnv } = require('../config/env');
 const { getAssetKey, isSameAsset } = require('../utils/stellarAsset');
+const { isValidStellarPublicKey } = require('../utils/validators');
 
 // Import decomposed modules
 const MockAccounts = require('./mock/accounts');
@@ -526,16 +527,8 @@ class MockStellarService extends StellarServiceInterface {
   _validatePublicKey(publicKey) {
     if (!this.config.strictValidation) return;
 
-    if (!publicKey || typeof publicKey !== 'string') {
-      throw new ValidationError('Public key must be a string');
-    }
-
-    if (!publicKey.startsWith('G') || publicKey.length !== 56) {
-      throw new ValidationError('Invalid Stellar public key format. Must start with G and be 56 characters long.');
-    }
-
-    if (!/^G[A-Z2-7]{55}$/.test(publicKey)) {
-      throw new ValidationError('Invalid Stellar public key format. Contains invalid characters.');
+    if (!isValidStellarPublicKey(publicKey)) {
+      throw new ValidationError('Invalid Stellar public or muxed account address.');
     }
   }
 

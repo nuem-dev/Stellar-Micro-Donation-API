@@ -83,15 +83,36 @@ const STROOPS_PER_XLM = 10000000n;
 /** Largest amount representable as a signed 64-bit stroop value. */
 const MAX_STROOPS = 9223372036854775807n;
 
-/** Validate a Stellar Ed25519 public key. */
-const isValidStellarPublicKey = (key) => {
-  if (typeof key !== 'string') return false;
+/**
+ * Parse a Stellar account address into its base account and optional muxed ID.
+ * The ID remains a decimal string so the full unsigned uint64 range is exact.
+ *
+ * @param {unknown} address
+ * @returns {{ address: string, publicKey: string, muxedId: string|null }|null}
+ */
+const parseStellarAddress = (address) => {
+  if (typeof address !== 'string') return null;
   try {
-    return StellarSdk.StrKey.isValidEd25519PublicKey(key);
+    if (StellarSdk.StrKey.isValidEd25519PublicKey(address)) {
+      return { address, publicKey: address, muxedId: null };
+    }
+
+    if (!StellarSdk.StrKey.isValidMed25519PublicKey(address)) return null;
+    const decoded = Buffer.from(StellarSdk.StrKey.decodeMed25519PublicKey(address));
+    if (decoded.length !== 40) return null;
+
+    return {
+      address,
+      publicKey: StellarSdk.StrKey.encodeEd25519PublicKey(decoded.subarray(0, 32)),
+      muxedId: decoded.readBigUInt64BE(32).toString(),
+    };
   } catch {
-    return false;
+    return null;
   }
 };
+
+/** Validate a Stellar Ed25519 or muxed account address. */
+const isValidStellarPublicKey = (key) => parseStellarAddress(key) !== null;
 
 /** Validate a Stellar Ed25519 secret seed without exposing or decoding it. */
 const isValidStellarSecretKey = (key) => {
@@ -362,6 +383,7 @@ const transactionExists = (id) => {
 
 module.exports = {
   isValidStellarPublicKey,
+  parseStellarAddress,
   isValidStellarSecretKey,
   isValidAmount,
   isValidMemo,

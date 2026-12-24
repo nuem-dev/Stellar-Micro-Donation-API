@@ -77,12 +77,19 @@ function verifyWebhookSignature(getSecret) {
  */
 router.post('/', requireApiKey, payloadSizeLimiter(ENDPOINT_LIMITS.webhook), asyncHandler(async (req, res, next) => {
   try {
-    const { url, events, tlsSkipVerify } = req.body;
+    const { url, events, tlsSkipVerify = false, tlsSkipVerifyUntil } = req.body;
+    if (typeof tlsSkipVerify !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'tlsSkipVerify must be a boolean' },
+      });
+    }
     // secret is always generated server-side; caller-supplied secrets are ignored
     const webhook = await WebhookService.register({
       url,
       events,
-      tlsSkipVerify: !!tlsSkipVerify,
+      tlsSkipVerify,
+      tlsSkipVerifyUntil,
       apiKeyId: req.apiKeyId || null,
       requestId: req.headers['x-request-id'] || req.id || null,
       ipAddress: req.ip || null,
@@ -98,6 +105,34 @@ router.post('/', requireApiKey, payloadSizeLimiter(ENDPOINT_LIMITS.webhook), asy
         },
       });
     }
+    next(err);
+  }
+}));
+
+/**
+ * GET /webhooks/tls-skip-verify
+ * List active TLS verification exceptions (admin only).
+ */
+router.get('/tls-skip-verify', requireApiKey, requireAdmin(), asyncHandler(async (req, res, next) => {
+  try {
+    const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
+    const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200 ||
+        !Number.isInteger(offset) || offset < 0) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_PAGINATION', message: 'limit must be 1-200 and offset must be a non-negative integer' },
+      });
+    }
+
+    const result = await WebhookService.WebhookService.listTlsSkipVerify({ limit, offset });
+    res.json({
+      success: true,
+      data: result.items,
+      count: result.items.length,
+      pagination: { limit, offset, total: result.total },
+    });
+  } catch (err) {
     next(err);
   }
 }));
