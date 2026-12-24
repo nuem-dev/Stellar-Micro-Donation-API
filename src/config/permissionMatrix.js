@@ -181,7 +181,10 @@ const ROUTE_PERMISSIONS = [
   { method: 'POST', path: '/admin/geo-blocking/allow', permission: PERMISSIONS.ADMIN_ALL, unversioned: true, deprecated: true },
   { method: 'DELETE', path: '/admin/geo-blocking/allow/:countryCode', permission: PERMISSIONS.ADMIN_ALL, unversioned: true, deprecated: true },
   { method: 'GET', path: '/admin/backups', permission: PERMISSIONS.ADMIN_ALL, unversioned: true },
-  { method: 'GET', path: '/admin/backups/status', permission: PERMISSIONS.ADMIN_ALL, unversioned: true }
+  { method: 'GET', path: '/admin/backups/status', permission: PERMISSIONS.ADMIN_ALL, unversioned: true },
+  // Privacy / data-subject requests (GDPR export & erasure) (#2288)
+  { method: 'GET', path: '/admin/privacy/donors/:donorId/export', permission: PERMISSIONS.PRIVACY_READ, unversioned: true },
+  { method: 'POST', path: '/admin/privacy/donors/:donorId/pseudonymize', permission: PERMISSIONS.PRIVACY_WRITE, unversioned: true }
 ];
 
 /**

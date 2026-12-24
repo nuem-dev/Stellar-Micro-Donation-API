@@ -102,6 +102,7 @@ const ENV_VARS = [
 
   // ── Encryption & Secrets ────────────────────────────────────────
   { group: G2, name: 'ANONYMOUS_DONATION_SECRET', type: 'string', secret: true, description: 'Secret from which anonymous donor tokens are derived. Must be distinct from `ENCRYPTION_KEY`' },
+  { group: G2, name: 'PSEUDONYMIZATION_SECRET', type: 'string', secret: true, description: 'HMAC secret used to derive stable donor pseudonyms during GDPR erasure (#2288). Falls back to `ANONYMOUS_DONATION_SECRET` when unset. Changing it breaks the link between a donor and their pseudonymised records' },
   { group: G2, name: 'ENCRYPTED_ENCRYPTION_KEY', type: 'string', secret: true, description: 'KMS-wrapped `ENCRYPTION_KEY`. Unwrapped at startup when `KMS_KEY_ID` is set' },
   { group: G2, name: 'ENCRYPTION_KEY', type: 'string', required: 'production', secret: true, example: '<run `npm run generate-key` and paste the 64-char hex output here>', description: 'AES-256 key used to encrypt wallet secret keys and other sensitive data at rest. Generate with `npm run generate-key`. **Changing this key makes all previously encrypted data unrecoverable.**' },
   { group: G2, name: 'ENCRYPTION_KEY_1', type: 'string', secret: true, description: 'Previous encryption key used during key rotation. Required when `ENCRYPTION_KEY_VERSION=1`' },
@@ -331,6 +332,7 @@ const ENV_VARS = [
   { group: G15, name: 'BACKUP_ENCRYPTION_KEY', type: 'string', secret: true, description: 'Dedicated key material for encrypting backups (#1951). When unset, ENCRYPTION_KEY is used. Should differ from ENCRYPTION_KEY' },
   { group: G15, name: 'BACKUP_KEY_ID', type: 'string', description: 'Identifier written into each backup header (#1951). Defaults to an id derived from the key material' },
   { group: G15, name: 'BACKUP_PREVIOUS_KEYS', type: 'string', secret: true, description: 'Comma-separated `id:material` pairs for keys that encrypted older backups (#1951). Required to restore those backups after a key rotation' },
+  { group: G15, name: 'BACKUP_RETENTION_DAYS', type: 'integer', default: 30, min: 0, description: 'Number of days encrypted backups are retained before expiry. Erasure requests cannot remove personal data from backups until they expire, so this bounds the maximum erasure completion window (#2288)' },
 
   // ── SSE / WebSocket Streaming ───────────────────────────────────
   { group: G16, name: 'ENABLE_SERVER_PUSH', type: 'boolean', default: false, description: 'Enable server-sent event (SSE) and WebSocket push endpoints' },

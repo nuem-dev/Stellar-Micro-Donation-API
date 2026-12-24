@@ -345,6 +345,20 @@ const ROUTE_AUTH_POLICY = [
     policy: 'admin+totp',
     permission: 'flags:write',
   },
+  {
+    method: 'GET',
+    path: '/admin/privacy/donors/:identifier/export',
+    policy: 'admin',
+    permission: 'privacy:read',
+    note: 'GDPR / privacy data export for a donor identifier.',
+  },
+  {
+    method: 'POST',
+    path: '/admin/privacy/donors/:identifier/pseudonymize',
+    policy: 'admin+totp',
+    permission: 'privacy:write',
+    note: 'GDPR / privacy erasure via pseudonymisation of a donor identifier.',
+  },
 ];
 
 /**

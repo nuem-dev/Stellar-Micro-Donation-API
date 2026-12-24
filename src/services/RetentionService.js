@@ -26,6 +26,7 @@ const log = require('../utils/log');
 const timerRegistry = require('../utils/timerRegistry');
 const config = require('../config');
 const { MS_PER_DAY, DB_ESTIMATED_ROW_BYTES } = require('../constants');
+const anonymization = require('../utils/anonymization');
 
 /**
  * Reads the configured retention period (days) for a given category.
@@ -327,6 +328,75 @@ class RetentionService {
       dataType: 'blockedIps', purged, remaining: remaining.n, durationMs,
     });
     return { purged, remaining: remaining.n, durationMs };
+  }
+
+  /**
+   * Trigger pseudonymisation of all personal data linked to a donor identifier.
+   * Delegates to the anonymization utility so the admin privacy flow and the
+   * scheduled retention job share one implementation. Honours RETENTION_DRY_RUN.
+   *
+   * @param {string} donorId - donor identifier to pseudonymise
+   * @param {Object} [options]
+   * @param {string} [options.reason] - free-form reason recorded in the audit log
+   * @returns {Promise<Object>} summary of affected rows per table
+   */
+  async pseudonymizeDonor(donorId, options = {}) {
+    if (!donorId) {
+      throw new Error('pseudonymizeDonor requires a donorId');
+    }
+
+    const start = Date.now();
+    const dryRun = this.dryRun;
+
+    const summary = await anonymization.pseudonymizeDonor(donorId, {
+      dryRun,
+      reason: options.reason || 'privacy-request',
+    });
+
+    const durationMs = Date.now() - start;
+    log.info('RETENTION_SERVICE', dryRun ? '[DRY RUN] Would pseudonymise donor' : 'Pseudonymised donor', {
+      dataType: 'donorPseudonymization',
+      donorHash: anonymize(donorId),
+      reason: options.reason || 'privacy-request',
+      dryRun,
+      durationMs,
+      summary,
+    });
+
+    return { ...summary, dryRun, durationMs };
+  }
+
+  /**
+   * Report when backups that may still contain a donor's personal data will age out.
+   * Backups cannot be edited in place, so erasure requests are only fully satisfied
+   * once the backup retention window has elapsed.
+   *
+   * @param {Object} [options]
+   * @param {Date|string} [options.requestedAt] - when the erasure request was made
+   * @returns {{backupRetentionDays: number, requestedAt: string, expiresAt: string, daysRemaining: number, expired: boolean}}
+   */
+  getBackupExpiryStatus(options = {}) {
+    const backupRetentionDays = Number(
+      process.env.RETENTION_BACKUP_DAYS !== undefined
+        ? process.env.RETENTION_BACKUP_DAYS
+        : (config.retention && config.retention.backupDays) || 30
+    );
+
+    const requestedAtDate = options.requestedAt ? new Date(options.requestedAt) : new Date();
+    const requestedAt = Number.isNaN(requestedAtDate.getTime())
+      ? new Date()
+      : requestedAtDate;
+
+    const expiresAtMs = requestedAt.getTime() + backupRetentionDays * MS_PER_DAY;
+    const daysRemaining = Math.max(0, Math.ceil((expiresAtMs - Date.now()) / MS_PER_DAY));
+
+    return {
+      backupRetentionDays,
+      requestedAt: requestedAt.toISOString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      daysRemaining,
+      expired: expiresAtMs <= Date.now(),
+    };
   }
 
   /**
